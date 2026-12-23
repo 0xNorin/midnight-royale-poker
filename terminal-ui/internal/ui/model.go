@@ -6,11 +6,13 @@ import (
 	"context"
 	"fmt"
 	"midnight-royale/internal/art"
-	"midnight-royale/internal/audio"
 	"midnight-royale/internal/game"
+	"midnight-royale/internal/introanim"
 	"midnight-royale/internal/opponent"
+	"midnight-royale/internal/profile"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/run"
+	"midnight-royale/internal/sfx"
 	"time"
 )
 
@@ -28,10 +30,8 @@ type Assets struct {
 	Collections map[string]*art.Art
 }
 
-// Clone returns a per-session shallow copy. The artwork maps are copied so a
-// hosted session can materialize its own paid content into a private map
-// without leaking it into other sessions that share the source bundle. The
-// *art.Art pointers themselves (the free bundle) are shared and read-only.
+// Clone returns a per-session shallow copy: the maps are private to the caller,
+// the artwork they point at is shared and read-only.
 func (a *Assets) Clone() *Assets {
 	if a == nil {
 		return &Assets{}
@@ -63,45 +63,30 @@ type Config struct {
 	Collection                                   string
 	Stage                                        int
 	ReducedMotion, ASCII, Dev, Demo, DisableSave bool
+	Hosted                                       bool
+	AllowSeededProfileForTest                    bool
 	AdultContentAccepted                         bool
 	DeterministicSeed                            int64
 	SavePath                                     string
-	Installed                                    map[string]bool
 	AdultContent                                 AdultContentAccess
-	// Licence is the verified product-licence state for this launch. The zero
-	// value means "no licence"; the 1.2.x build ignores it.
-	// LicencePath is where this installation stores its .mrlic file.
-	// HostedAccount is the transport-agnostic account/recovery capability for a
-	// hosted (SSH) session. It is nil for the desktop build. The UI depends on
-	// this narrow interface, never on Wish or backend types.
-	// HostedCommerce is the transport-agnostic linked-buyer purchase capability
-	// for a hosted (SSH) session. It is nil for the desktop build. The UI
-	// depends on this narrow interface, never on Wish or backend types.
+	Profile                                      profile.Session
+	HighScores                                   HighScoresFetcher
+	HighScoresOffline                            bool
 }
 
 type Model struct {
-	Config               Config
-	Assets               *Assets
-	W, H, Scroll         int
-	DrawerOpen           bool
-	Reveal               int
-	Focus                string
-	SelectedCard         int
-	Held                 [5]bool
-	Replaced             [5]bool
-	Modal                string
-	ModalFocus           int
-	SettingsReturnScreen string
-	// LicenceError is the reason the last activation failed. It is never a
-	// place for the typed serial: that value is cleared the moment the answer
-	// arrives.
-	// PurchasedSerial is the serial this session's purchase issued, shown once
-	// so the player can save it. It is never persisted or logged.
-	// ShownLicenceSerial holds the serial the player explicitly asked to see on
-	// the licence screen. It is cleared on hide, on leaving the screen and on
-	// open; it is never persisted or logged.
-	// InstallContinue is the screen to open when an automatic download
-	// succeeds ("" stays on the progress screen).
+	Config                                 Config
+	Assets                                 *Assets
+	W, H, Scroll                           int
+	DrawerOpen                             bool
+	Reveal                                 int
+	Focus                                  string
+	SelectedCard                           int
+	Held                                   [5]bool
+	Replaced                               [5]bool
+	Modal                                  string
+	ModalFocus                             int
+	SettingsReturnScreen                   string
 	SettingsReturnModal                    string
 	ScrollStep                             int
 	Characters                             []Character
@@ -114,17 +99,7 @@ type Model struct {
 	HeaderMenuFocus                        bool
 	Notice                                 string
 	animationPending, opponentPending      bool
-	clipboardCopy                          string
-	copyToken                              uint64
-	copyFeedbackErr                        error
-	copyFeedbackUntil                      time.Time
-	copyFeedbackPending                    bool
-	copyFeedbackID                         uint64
-	countdownPending                       bool
-	clipboardPasteRequested                bool
-	clipboardPastePending                  bool
 	QuitRequested                          bool
-	ExitScroll                             int
 	opponentEpoch                          int
 	revealPending                          bool
 	revealOrder                            []int
@@ -136,6 +111,7 @@ type Model struct {
 	Bot                                    *opponent.Bot
 	Save                                   progress.Data
 	Store                                  *progress.Store
+	Profile                                profile.Session
 	opponentCancel                         context.CancelFunc
 	progressEligible                       bool
 
@@ -149,9 +125,28 @@ type Model struct {
 	runNewBest             bool
 	runCompletedCollection bool
 
-	sparkleActive, sparklePending bool
-	sparkleEpoch                  uint64
-	sparkleStep                   int
+	// Authoritative run binding and early settled-milestone state.
+	run                     runAttempt
+	matchGen                uint64
+	lastSettledHand         settledHandKey
+	lastSettledHandValid    bool
+	settledTransition       run.Transition
+	settledTransitionKey    settledHandKey
+	settledTransitionValid  bool
+	settledStageCharged     bool
+	milestoneHook           func(SettledMilestone)
+	pendingMilestone        *SettledMilestone
+	pendingMilestoneErr     error
+	saveStatus              string
+	guestVictoryHintPending bool
+	guestVictoryHintShown   bool
+
+	introRenderer                         introanim.Renderer
+	openingAnimActive, openingAnimPending bool
+	openingManualClock                    bool
+	openingAnimEpoch                      uint64
+	openingAnimStart                      time.Time
+	openingElapsed                        float64
 
 	hoverHits          []Hit // small control-only cache from the displayed frame
 	HoverID            string
@@ -165,7 +160,7 @@ type Model struct {
 	betFeedbackPending bool
 	betFeedbackID      uint64
 
-	Audio        *audio.Engine
+	Audio        sfx.Player
 	SoundEffects bool
 	titleMusicOn bool
 	sized        bool // set once the real terminal size has arrived
@@ -179,77 +174,40 @@ type Model struct {
 
 	// HelpScroll is the scroll offset of the shared Help overlay; OpeningFocus
 	// is the title-screen focus index (0 = primary action, 1 = F1 Help).
-	helpBackdrop        *Canvas
-	helpLeft, helpRight []string
-	helpCloseHit        Hit
-	helpCloseUntil      time.Time
-	HelpScroll          int
-	OpeningFocus        int
-	SelectFocus         int
-	SelectActionFocus   int
-	DemoOptionsOpen     bool
-	AdultContentFocus   int
-	GalleryCursor       int
-	GalleryScroll       int
-	GalleryFocus        int
-	GalleryDetail       bool
+	helpBackdrop              *Canvas
+	helpCloseHit              Hit
+	helpCloseUntil            time.Time
+	HelpScroll                int
+	OpeningFocus              int
+	SelectFocus               int
+	SelectActionFocus         int
+	CollectionProfileFocus    bool
+	CollectionHighScoresFocus bool
+	AdultContentFocus         int
+	GalleryCursor             int
+	GalleryScroll             int
+	GalleryFocus              int
+	GalleryDetail             bool
 
 	adultContentTarget       string
 	adultContentPending      bool
 	adultContentFailure      string
 	adultContentInputBlocked bool
+	adultContentBlockedAt    time.Time
+	nowFunc                  func() time.Time
 
-	// FullGameFocus is the focused action on the Full Game screen.
-	// ShopOrigin is the screen the Full Game screen was opened from, so Back
-	// returns to the roster or to the character detail that led there.
-	// LicenceOrigin is the screen the licence screen was opened from.
-	// CommerceIssueKind classifies the last commerce failure (offline, catalogue
-	// mismatch or checkout failure) so screens never describe one as another.
-	// CommerceIssueText is the classified, player-facing cause of that
-	// failure. It survives screen changes and banner updates, so going Back
-	// from a failed checkout still shows why the purchase failed.
+	pendingClipboard   string
+	sshAudioCopyNotice string
+	profile            profileState
+	profileBanner      string
+	profileOpGen       uint64
+	hs                 highScoresState
+
 	IntroFocus int
-
-	// HostedAccountMode is the hosted account/recovery screen stage
-	// ("", overview, entry, delivery, done, failed). The remaining fields hold
-	// in-memory-only recovery state: A is masked on render, B is held only
-	// during delivery and never persisted.
-
-	// Hosted account-creation state (S5), in-memory only and per session.
-	HostedAccountCreateRequested bool
-	HostedAccountCreatePending   bool
-
-	// Browser-link code state (S19C), in-memory only and per session. The code
-	// is shown once and never persisted or logged.
-	HostedLinkCode      string
-	HostedLinkExpires   string
-	HostedLinkError     string
-	HostedLinkRequested bool
-	HostedLinkPending   bool
-
-	// Hosted purchase state (S4), in-memory only and per session.
-	HostedBuyProductID    string
-	HostedCheckoutLink    string
-	HostedPayReference    string
-	HostedCheckoutState   string // "" | creating | waiting | refreshing | paid | expired | failed
-	HostedCommerceError   string
-	HostedCheckoutFocus   int
-	hostedCommerceAction  string
-	hostedCommercePending bool
-	hostedCommerceEpoch   int
-	hostedCommerceCancel  context.CancelFunc
-	hostedPollPending     bool
-	hostedPollTimerNeeded bool
-	hostedPollFailures    int
 }
 type Geometry struct{ ArtY, ArtH, ArtX, DrawerY, DrawerH int }
 type frameMsg struct{}
 type revealMsg struct{}
-type checkoutCountdownMsg struct{}
-type downloadTickMsg struct{}
-type copyFeedbackMsg struct{ ID uint64 }
-
-const copyFeedbackDuration = 1200 * time.Millisecond
 
 // opponentRevealMsg completes a pending opponent-card reveal. The token pins it
 // to the exact showdown that scheduled it.
@@ -258,7 +216,6 @@ type opponentRevealMsg struct{ Token uint64 }
 // opponentRevealDelay is the deliberate anticipation pause before the
 // opponent's hand is revealed at a genuine showdown.
 const opponentRevealDelay = 1500 * time.Millisecond
-const downloadTickInterval = 50 * time.Millisecond
 
 type opponentMsg struct {
 	Epoch  int
@@ -282,7 +239,7 @@ func New(c Config, a *Assets) *Model {
 	if c.Stage == 0 {
 		c.Stage = 1
 	}
-	m := &Model{Config: c, Assets: a, W: 104, H: 40, DrawerOpen: true, Focus: "cards", Held: [5]bool{true, true, true, true, true}, ScrollStep: 3, Characters: ShippedCharacters(), SelectedCollection: DefaultCollectionID, Screen: c.Screen, Phase: c.Phase, Stage: c.Stage, Bet: 50, SoundEffects: true, SelectActionFocus: 1, progressEligible: !c.Demo && c.Stage == run.MinLevel}
+	m := &Model{Config: c, Assets: a, Profile: c.Profile, W: 104, H: 40, DrawerOpen: true, Focus: "cards", Held: [5]bool{true, true, true, true, true}, ScrollStep: 3, Characters: ShippedCharacters(), SelectedCollection: DefaultCollectionID, Screen: c.Screen, Phase: c.Phase, Stage: c.Stage, Bet: 50, SoundEffects: true, SelectActionFocus: 1, progressEligible: !c.Demo && c.Stage == run.MinLevel}
 	if c.Collection != "" {
 		for _, col := range Collections() {
 			if col.ID == CollectionID(c.Collection) {
@@ -313,6 +270,9 @@ func New(c Config, a *Assets) *Model {
 		m.Screen = "game"
 	}
 	if m.Screen != adultContentScreen && m.Screen == "game" && !c.Demo {
+		if m.Stage == run.MinLevel {
+			m.beginRun()
+		}
 		if err := m.startRealMatch(); err != nil {
 			m.Notice = err.Error()
 		} else if m.Stage == run.MinLevel {
@@ -364,10 +324,13 @@ func (m *Model) toggle() {
 	}
 }
 func (m *Model) openModal(name string) {
-	if name == "pause" && m.Modal != "pause" {
-		m.sfx(audio.Pause)
+	if name == "developer" && !m.devEnabled() {
+		return
 	}
-	m.stopSparkles()
+	if name == "pause" && m.Modal != "pause" {
+		m.sfx(sfx.Pause)
+	}
+	m.stopOpeningAnim()
 	m.clearPointer()
 	m.HeaderMenuFocus = false
 	m.Modal = name
@@ -419,19 +382,23 @@ func (m *Model) goScreen(s string) {
 		Logf("screen: %s -> %s", m.Screen, s)
 	}
 	if s != m.Screen {
-		m.stopSparkles()
+		m.stopOpeningAnim()
 	}
 	m.clearPointer()
 	if s != "game" {
 		m.stopVictorySound()
+		if m.guestVictoryHintPending {
+			m.guestVictoryHintPending = false
+			m.guestVictoryHintShown = true
+		}
+	}
+	if s != "collection" && s != "select" {
+		m.profileBanner = ""
 	}
 	if m.adultContentPending && s != "opening" && s != adultContentScreen && s != exitScreen {
 		s = adultContentScreen
 	}
 	wasOpening := m.Screen == "opening"
-	if s != m.Screen {
-		m.clipboardPastePending = false
-	}
 	m.cancelOpponent()
 	// Settings records the screen that opened it, so Esc returns there.
 	if s == "settings" && m.Screen != "settings" {
@@ -447,11 +414,18 @@ func (m *Model) goScreen(s string) {
 	m.opponentPending = false
 	if wasOpening && s != "opening" {
 		m.fadeIntroMusic()
+		m.resetOpeningAnim()
+	} else if s == "opening" && !wasOpening {
+		m.resetOpeningAnim()
 	}
 	if s == "game" {
 		m.DrawerOpen = true
 		m.Reveal = m.geometry().DrawerH
 		m.Focus = m.phaseFocus()
+	}
+	if s == "collection" {
+		m.CollectionProfileFocus = false
+		m.CollectionHighScoresFocus = false
 	}
 	if s == "select" {
 		m.SelectFocus = 0
@@ -520,6 +494,7 @@ func (m *Model) syncTitleMusic() {
 func (m *Model) enterTitle() {
 	m.goScreen("opening")
 	m.OpeningFocus = 0
+	m.resetOpeningAnim()
 	m.syncTitleMusic()
 }
 
@@ -535,6 +510,7 @@ func (m *Model) introBack() {
 
 func (m *Model) selectCharacter(i int) {
 	m.clearPointer()
+	m.clearRunBinding()
 	n := len(m.roster())
 	if n == 0 {
 		return
@@ -590,6 +566,12 @@ func (m *Model) selectKey(k string) {
 		return
 	}
 	if m.SelectFocus > 0 {
+		if m.Profile != nil && m.SelectFocus == m.selectProfileFocus() {
+			if k == "down" {
+				m.SelectFocus = 0
+			}
+			return
+		}
 		// Bottom action row focused.
 		switch k {
 		case "left":
@@ -642,7 +624,7 @@ func (m *Model) activate() {
 	case "select":
 		m.goScreen("intro")
 	case "intro":
-		if m.accessible() || m.Config.Dev {
+		if m.accessible() || m.devEnabled() {
 			if !m.Config.Demo {
 				m.beginRun()
 				if err := m.startRealMatch(); err != nil {
@@ -650,7 +632,7 @@ func (m *Model) activate() {
 					return
 				}
 				if m.Stage == run.MinLevel {
-					m.sfx(audio.NewGameStart)
+					m.sfx(sfx.NewGameStart)
 				}
 				m.goScreen("game")
 				return
@@ -715,10 +697,6 @@ func (m *Model) finishOpponent() {
 		m.setPhase("win")
 	}
 }
-func (m *Model) paymentNext() {
-	// Payment state is server-authoritative. Visual fixtures cannot grant
-	// ownership or manufacture elapsed-time success.
-}
 func (m *Model) key(k string) {
 	m.keyEvent(k, false)
 }
@@ -743,11 +721,11 @@ func (m *Model) keyEvent(k string, repeat bool) {
 		m.openModal("help")
 		return
 	}
-	if k == "f12" {
-		m.openModal("developer")
-		return
-	}
-	if m.Config.Dev {
+	if m.devEnabled() {
+		if k == "f12" {
+			m.openModal("developer")
+			return
+		}
 		if m.devKey(k) {
 			return
 		}
@@ -807,14 +785,21 @@ func (m *Model) keyEvent(k string, repeat bool) {
 		return
 	}
 	if m.Screen == "select" {
+		if m.Profile != nil && (k == "p" || k == "P") {
+			m.openProfile()
+			return
+		}
 		if k == "tab" || k == "shift+tab" {
 			n := len(m.selectButtons()) + 1 // character grid + buttons
+			if m.Profile != nil {
+				n++ // final Tab stop: centered Profile control
+			}
 			if k == "tab" {
 				m.SelectFocus = (m.SelectFocus + 1) % n
 			} else {
 				m.SelectFocus = (m.SelectFocus + n - 1) % n
 			}
-			if m.SelectFocus > 0 {
+			if m.SelectFocus > 0 && m.SelectFocus <= len(m.selectButtons()) {
 				m.SelectActionFocus = m.SelectFocus
 			}
 			return
@@ -822,6 +807,8 @@ func (m *Model) keyEvent(k string, repeat bool) {
 		if k == "enter" || k == "space" {
 			if m.SelectFocus == 0 {
 				m.activate()
+			} else if m.Profile != nil && m.SelectFocus == m.selectProfileFocus() {
+				m.openProfile()
 			} else {
 				m.selectActivateIndex(m.SelectFocus - 1)
 			}
@@ -836,12 +823,26 @@ func (m *Model) keyEvent(k string, repeat bool) {
 		switch k {
 		case "left", "shift+tab", "right", "tab":
 			m.IntroFocus = 1 - m.IntroFocus
-		case "enter":
+		case "enter", "space":
 			if m.IntroFocus == 0 {
 				m.activate()
 			} else {
 				m.introBack()
 			}
+		case "up":
+			m.scrollPortrait(-1)
+		case "down":
+			m.scrollPortrait(1)
+		case "pgup":
+			m.scrollPortrait(-max(1, m.geometry().ArtH-2))
+		case "pgdown":
+			m.scrollPortrait(max(1, m.geometry().ArtH-2))
+		case "home":
+			m.Scroll = 0
+			m.clamp()
+		case "end":
+			m.Scroll = 72
+			m.clamp()
 		}
 		return
 	}
@@ -1017,6 +1018,14 @@ func (m *Model) perPage() int {
 	return 3
 }
 func (m *Model) modalKey(k string) {
+	if m.Modal == "profile" {
+		m.profileKeyPress(syntheticKeyPress(k))
+		return
+	}
+	if m.Modal == "highscores" {
+		m.highScoresKey(k)
+		return
+	}
 	if (k == "f1" || k == "?") && m.Modal == "help" {
 		m.Modal = ""
 		return
@@ -1066,21 +1075,42 @@ func (m *Model) modalKey(k string) {
 			m.ModalFocus = 1 - m.ModalFocus
 		}
 	case "levelresult":
+		if m.HasPendingMilestoneSave() {
+			switch k {
+			case "tab", "left", "right", "up", "down", "shift+tab":
+				m.ModalFocus = 1 - m.ModalFocus
+			case "enter":
+				if m.ModalFocus == 0 {
+					if err := m.RetryPendingMilestone(); err == nil {
+						m.applyLevelTransition()
+					}
+				} else {
+					m.DiscardPendingMilestone()
+					m.applyLevelTransition()
+				}
+			}
+			return
+		}
 		if k == "enter" {
 			m.applyLevelTransition()
 		}
 	case "victory":
+		items := m.victoryItems()
 		switch k {
 		case "enter":
 			m.victoryActivateIndex(m.ModalFocus)
 		case "tab", "down", "right":
-			m.ModalFocus = (m.ModalFocus + 1) % len(victoryItems())
+			m.ModalFocus = (m.ModalFocus + 1) % len(items)
 		case "shift+tab", "up", "left":
-			m.ModalFocus = (m.ModalFocus - 1 + len(victoryItems())) % len(victoryItems())
+			m.ModalFocus = (m.ModalFocus - 1 + len(items)) % len(items)
 		case "r":
-			m.playAgain()
+			if !m.HasPendingMilestoneSave() {
+				m.playAgain()
+			}
 		case "c":
-			m.goScreen("select")
+			if !m.HasPendingMilestoneSave() {
+				m.goScreen("select")
+			}
 		}
 	case "help":
 		switch k {
@@ -1098,37 +1128,47 @@ func (m *Model) modalKey(k string) {
 			m.scrollHelp(len(m.helpLines()))
 		}
 	case "developer":
+		if !m.devEnabled() {
+			m.Modal = ""
+			return
+		}
 		m.devKey(k)
 	}
 }
 func (m *Model) devKey(k string) bool {
+	if !m.devEnabled() {
+		return false
+	}
 	switch k {
 	case "f3":
+		m.taintRun()
 		m.goScreen(cycle(ScreenOrder, m.Screen))
 	case "f4":
+		m.taintRun()
 		m.setPhase(cycle(PhaseOrder, m.Phase))
 	case "f5":
 		m.selectCharacter(m.Selected + 1)
+		m.taintRun()
 	case "f6":
 		m.Stage = m.Stage%5 + 1
 		m.Scroll = 0
-		m.progressEligible = false
+		m.taintRun()
 	case "f7", "7":
 		if m.Game != nil {
-			m.progressEligible = false
+			m.taintRun()
 			m.Game.ForceBustForFixture(game.Opponent)
 			m.resolveLevelEnd()
 		}
 	case "f8", "8":
 		if m.Game != nil {
-			m.progressEligible = false
+			m.taintRun()
 			m.Game.ForceBustForFixture(game.Human)
 			m.resolveLevelEnd()
 		}
 	case "f9", "9":
 		m.Stage = run.MaxLevel
 		m.Scroll = 0
-		m.progressEligible = false
+		m.taintRun()
 		if err := m.startRealMatch(); err != nil {
 			m.Notice = err.Error()
 		}
@@ -1146,10 +1186,9 @@ func (m *Model) settingsFocusCount() int { return len(m.settingsItems()) + 1 }
 // settingsBackFocused reports whether focus sits on the Back action.
 func (m *Model) settingsBackFocused() bool { return m.Setting >= len(m.settingsItems()) }
 
-// leaveSettings returns to the screen that opened Settings. The licence and
-// purchases children deliberately never replace that origin, so this always
-// unwinds the way the player came in.
+// leaveSettings returns to the screen that opened Settings.
 func (m *Model) leaveSettings() {
+	m.sshAudioCopyNotice = ""
 	s := m.SettingsReturnScreen
 	if s == "" || s == "settings" {
 		s = "select"
@@ -1180,11 +1219,18 @@ func (m *Model) settingsKey(k string) {
 			m.leaveSettings()
 			return
 		}
-		m.activateSetting(items[m.Setting].id)
+		id := items[m.Setting].id
+		if (k == "left" || k == "right") && (id == "ssh-copy-browser" || id == "ssh-copy-helper") {
+			return
+		}
+		m.activateSetting(id)
 		m.persistProgress()
 	}
 }
 func (m *Model) mouse(p tea.Mouse, wheel bool) {
+	if m.Screen == exitScreen {
+		return
+	}
 	// Only repeated presses on the just-dismissed Close area are consumed.
 	// Other controls and all keyboard/wheel input remain immediately available.
 	if !wheel && p.Button == tea.MouseLeft && time.Now().Before(m.helpCloseUntil) && m.helpCloseHit.contains(p.X, p.Y) {
@@ -1223,7 +1269,7 @@ func (m *Model) mouse(p tea.Mouse, wheel bool) {
 			m.clampGalleryScroll()
 			return
 		}
-		if (m.Screen == "game" || m.Screen == "intro" || m.Screen == "detail") && !covered && p.Y >= g.ArtY && p.Y < m.H-2 {
+		if (m.Screen == "game" || m.Screen == "intro") && !covered && p.Y >= g.ArtY && p.Y < m.H-2 {
 			for _, h := range m.render().Hits {
 				if h.ID == "shield" && h.contains(p.X, p.Y) {
 					return
@@ -1252,8 +1298,27 @@ func (m *Model) hit(id string) {
 	if m.galleryHit(id) {
 		return
 	}
+	if m.profileHit(id) {
+		return
+	}
+	if m.highScoresHit(id) {
+		return
+	}
 	var i int
 	switch {
+	case id == "profile":
+		m.openProfile()
+	case id == "collection-highscores":
+		m.openHighScores()
+	case id == "retry-save":
+		if err := m.RetryPendingMilestone(); err == nil && m.Modal == "levelresult" {
+			m.applyLevelTransition()
+		}
+	case id == "discard-save":
+		m.DiscardPendingMilestone()
+		if m.Modal == "levelresult" {
+			m.applyLevelTransition()
+		}
 	case id == "adult-content-primary":
 		m.activateAdultContentPrimary()
 	case id == "adult-content-exit":
@@ -1267,11 +1332,11 @@ func (m *Model) hit(id string) {
 	case id == "collection-next":
 		m.selectCollection(+1)
 	case id == "collection-open":
-		if m.collection().isAvailable() {
-			m.goScreen("select")
-		}
+		m.goScreen("select")
 	case id == "gallery":
 		m.goScreen("gallery")
+	case id == "collections":
+		m.goScreen("collection")
 	case id == "title":
 		m.enterTitle()
 	case id == "settings":
@@ -1306,8 +1371,6 @@ func (m *Model) hit(id string) {
 		m.pageDown()
 	case id == "page-prev":
 		m.pageUp()
-	case id == "demo-options":
-		m.DemoOptionsOpen = !m.DemoOptionsOpen
 	case id == "bet-minus":
 		if m.Game != nil {
 			m.Focus = "bet-minus"
@@ -1360,33 +1423,48 @@ func (m *Model) hit(id string) {
 	}
 }
 
+// Close cancels any background opponent goroutine and silences audio when a
+// session ends (used by hosted transports such as SSH on client disconnect).
+func (m *Model) Close() {
+	if m == nil {
+		return
+	}
+	m.stopOpeningAnim()
+	m.cancelOpponent()
+	m.hs.gen++
+	m.hs.pendingCmd = nil
+	m.stopVictorySound()
+	m.stopIntroMusic()
+	if m.Audio != nil {
+		m.Audio.SetEnabled(false)
+	}
+}
+
 func (m *Model) Init() tea.Cmd {
 	if m.freshSoundPending {
 		m.freshSoundPending = false
-		m.sfx(audio.NewGameStart)
+		m.sfx(sfx.NewGameStart)
 	}
 	m.syncTitleMusic()
 	return m.commands()
 }
 func (m *Model) commands() tea.Cmd {
 	var cmds []tea.Cmd
+	if m.pendingClipboard != "" {
+		clip := m.pendingClipboard
+		m.pendingClipboard = ""
+		cmds = append(cmds, m.clipboardCommands(clip)...)
+	}
+	if m.hs.pendingCmd != nil {
+		cmd := m.hs.pendingCmd
+		m.hs.pendingCmd = nil
+		cmds = append(cmds, cmd)
+	}
 	if cmd := m.betFeedbackCommand(time.Now()); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
-	if cmd := m.sparkleCommand(); cmd != nil {
+	if cmd := m.openingAnimCommand(); cmd != nil {
 		cmds = append(cmds, cmd)
-	}
-	if m.clipboardCopy != "" {
-		content := m.clipboardCopy
-		m.clipboardCopy = ""
-		m.copyToken++
-		cmds = append(cmds, writeClipboardCommand(content, m.copyToken))
-	}
-	if !m.copyFeedbackUntil.IsZero() && !m.copyFeedbackPending {
-		m.copyFeedbackPending = true
-		m.copyFeedbackID++
-		id := m.copyFeedbackID
-		cmds = append(cmds, tea.Tick(time.Until(m.copyFeedbackUntil), func(time.Time) tea.Msg { return copyFeedbackMsg{ID: id} }))
 	}
 	target := 0
 	if m.DrawerOpen {
@@ -1437,12 +1515,32 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.resize(v.Width, v.Height)
+	case tea.PasteMsg:
+		if m.Modal == "profile" {
+			m.profilePaste(v.Content)
+		}
+	case ProfileSyncedMsg:
+		if m.Profile != nil && m.Screen != "game" {
+			m.MergeProfileSnapshot(v.Snapshot)
+		}
+	case profileOpResultMsg:
+		if v.Gen == m.profileOpGen && m.Modal == "profile" && v.Fn != nil {
+			v.Fn(m)
+		}
+	case highScoresResultMsg:
+		m.applyHighScoresResult(v)
 	case tea.KeyPressMsg:
 		key := v.String()
 		// Ctrl+C is the deliberate quit shortcut and always wins, even while a
 		// text field owns the keyboard.
 		if key == "ctrl+c" {
 			return m, m.requestExit()
+		}
+		// Profile modal handles focused text input and controls BEFORE global
+		// q, P, Help, Settings, and developer shortcuts.
+		if m.Modal == "profile" {
+			m.profileKeyPress(v)
+			return m, m.commands()
 		}
 		if key == "q" {
 			return m, m.requestExit()
@@ -1455,11 +1553,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.Screen == adultContentScreen {
 			m.adultContentInputBlocked = false
 		}
+		if m.Modal == "profile" {
+			m.profile.revealBlocked = false
+		}
 	case tea.MouseMotionMsg:
 		m.mouseMotion(v.Mouse())
 		return m, nil // hover changes only paint; never schedule game/network work
 	case tea.BlurMsg:
 		m.clearPointer()
+		m.clearProfileSensitiveInput()
 	case tea.MouseClickMsg:
 		m.mouse(v.Mouse(), false)
 		if m.Modal == "help" {
@@ -1472,8 +1574,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case betFeedbackMsg:
 		return m, m.betFeedbackTick(v.ID, time.Now())
-	case sparkleMsg:
-		if !m.advanceSparkles(v.Epoch) {
+	case openingAnimMsg:
+		if !m.advanceOpeningAnim(v.Epoch) {
 			return m, nil
 		}
 	case frameMsg:
@@ -1482,7 +1584,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case revealMsg:
 		if m.revealPending && m.Screen == "game" && m.Modal == "" {
 			m.revealStep++
-			m.sfx(audio.CardSlide)
+			m.sfx(sfx.CardSlide)
 			if m.revealStep >= len(m.revealOrder) {
 				m.revealPending = false
 			}
@@ -1499,17 +1601,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Screen == "game" && m.Modal == "" {
 				m.completeOpponentReveal()
 			}
-		}
-	case copyResultMsg:
-		if v.Token == m.copyToken {
-			m.copyFeedbackErr = v.Err
-			m.copyFeedbackUntil = time.Now().Add(copyFeedbackDuration)
-		}
-	case copyFeedbackMsg:
-		if v.ID == m.copyFeedbackID {
-			m.copyFeedbackPending = false
-			m.copyFeedbackUntil = time.Time{}
-			m.copyFeedbackErr = nil
 		}
 	case opponentMsg:
 		if v.Demo {

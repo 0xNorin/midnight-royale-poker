@@ -2,7 +2,7 @@ package ui
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"midnight-royale/internal/audio"
+	"midnight-royale/internal/sfx"
 	"strings"
 	"time"
 )
@@ -31,20 +31,19 @@ func (m *Model) cacheHoverHits(c *Canvas) {
 }
 
 // hoverEnabled reports whether pointer hover applies on the current screen or
-// overlay: character selectors, the shop, gameplay actions, the commerce
-// details/checkout/purchases forms, and the pause menu.
+// overlay: the character selector, gameplay actions and the pause menu.
 func (m *Model) hoverEnabled() bool {
 	if !m.fitsMinimum() {
 		return false
 	}
-	if m.Modal == "pause" || m.Modal == "quit" || m.Modal == "quittomenu" {
+	if m.Modal == "pause" || m.Modal == "quit" || m.Modal == "quittomenu" || m.Modal == "profile" || m.Modal == "highscores" {
 		return true
 	}
 	if m.Modal != "" {
 		return false
 	}
 	switch m.Screen {
-	case "select", "shop", "game", "detail", "checkout", "purchases":
+	case "select", "game", "collection":
 		return true
 	}
 	return false
@@ -52,13 +51,16 @@ func (m *Model) hoverEnabled() bool {
 
 // hoverableHit reports whether a rendered hit is a hoverable control on the
 // current screen. Character tiles, the portrait scroll shield, and gameplay
-// cards are click targets without a hover style, so they are excluded. Every
-// commerce control is drawn with the shared button helper and is hoverable.
+// cards are click targets without a hover style, so they are excluded.
 func (m *Model) hoverableHit(id string) bool {
 	if id == "" {
 		return false
 	}
 	switch {
+	case m.Modal == "profile":
+		return strings.HasPrefix(id, "profile:") && id != "profile:input"
+	case m.Modal == "highscores":
+		return strings.HasPrefix(id, "hs:")
 	case m.Modal == "pause":
 		return isPauseItemID(id)
 	case m.Modal == "quit":
@@ -67,10 +69,10 @@ func (m *Model) hoverableHit(id string) bool {
 		return id == "quittomenu-yes" || id == "quittomenu-no"
 	case m.Screen == "game":
 		return isGameplayHoverID(id)
-	case m.Screen == "select", m.Screen == "shop":
+	case m.Screen == "collection":
+		return id == "profile" || id == "collection-highscores" || id == "collection-open" || id == "collection-prev" || id == "collection-next"
+	case m.Screen == "select":
 		return !strings.HasPrefix(id, "character:")
-	case m.Screen == "detail", m.Screen == "checkout", m.Screen == "purchases":
-		return id != "shield"
 	}
 	return false
 }
@@ -124,12 +126,12 @@ func (m *Model) clickHit(id string, now time.Time) {
 		return
 	}
 	defer m.inputFeedback(id, true)()
-	if (m.Screen == "select" || m.Screen == "shop") && m.Modal == "" && strings.HasPrefix(id, "character:") {
+	if m.Screen == "select" && m.Modal == "" && strings.HasPrefix(id, "character:") {
 		double := id == m.lastCardClick && !m.lastCardClickAt.IsZero() && now.Sub(m.lastCardClickAt) >= 0 && now.Sub(m.lastCardClickAt) <= doubleClickInterval
 		m.hit(id) // existing selection path; the full visible card is already a hit
 		if double {
 			m.clearPointer()
-			m.key("enter") // same focused-card action and product/access handling as Enter
+			m.key("enter") // same focused-card action as Enter
 			// Consume any queued third press as well as releases (which never activate).
 			m.mouseBlockedUntil = now.Add(doubleClickInterval)
 		} else {
@@ -163,7 +165,8 @@ func (m *Model) scrollPortrait(delta int) {
 type feedbackState struct {
 	showMine, dealReveal                bool
 	screen, modal, phase, focus, notice string
-	selected                            [11]int
+	collection, hsCollection            CollectionID
+	selected                            [12]int
 	flags                               [8]bool
 	held                                [5]bool
 	token                               uint64
@@ -172,10 +175,12 @@ type feedbackState struct {
 func (m *Model) feedbackState() feedbackState {
 	s := feedbackState{
 		screen: m.Screen, modal: m.Modal, phase: m.Phase, focus: m.Focus,
-		notice:   m.Notice,
-		selected: [11]int{m.Selected, m.SelectFocus, m.OpeningFocus, m.GalleryCursor, m.GalleryFocus, m.Setting, m.ModalFocus, m.AdultContentFocus, m.SelectedCard, m.Action, m.ScrollStep},
-		flags:    [8]bool{m.GalleryDetail, m.Config.ReducedMotion, m.Config.ASCII, m.SoundEffects, m.DrawerOpen, m.QuitRequested, m.clipboardCopy != "", m.DemoOptionsOpen},
-		held:     m.Held,
+		notice:       m.Notice,
+		collection:   m.SelectedCollection,
+		hsCollection: m.hs.collection,
+		selected:     [12]int{m.Selected, m.SelectFocus, m.OpeningFocus, m.GalleryCursor, m.GalleryFocus, m.Setting, m.ModalFocus, m.AdultContentFocus, m.SelectedCard, m.Action, m.ScrollStep, m.hs.focus},
+		flags:        [8]bool{m.GalleryDetail, m.Config.ReducedMotion, m.Config.ASCII, m.SoundEffects, m.DrawerOpen, m.QuitRequested, m.CollectionHighScoresFocus, m.CollectionProfileFocus},
+		held:         m.Held,
 	}
 	s.dealReveal = m.dealReveal
 	if m.Showdown != nil {
@@ -201,14 +206,14 @@ func (m *Model) inputFeedback(input string, mouse bool) func() {
 			// Selecting an already selected card or clicking the modal shield is silent.
 			button := input != "shield" && !strings.HasPrefix(input, "character:") && !strings.HasPrefix(input, "card:") && !strings.HasPrefix(input, "gallery-item:")
 			if input != "shield" && (changed || button) {
-				m.sfx(audio.Blip)
+				m.sfx(sfx.Blip)
 			}
 			return
 		}
 		switch input {
-		case "up", "down", "left", "right", "tab", "shift+tab", "pgup", "pgdown", "[", "]", "enter", "space", "esc", "s", "o", "f1", "?", "p", "c", "r":
+		case "up", "down", "left", "right", "tab", "shift+tab", "pgup", "pgdown", "[", "]", "enter", "space", "esc", "s", "o", "f1", "?", "p", "h", "H", "c", "r", "R":
 			if changed {
-				m.sfx(audio.Blip)
+				m.sfx(sfx.Blip)
 			}
 		}
 	}
@@ -222,7 +227,7 @@ func (m *Model) startVictorySound() {
 	// Only the title has background music today. Stop any still-fading title
 	// theme; gameplay's appropriate background is silence. enterTitle restores it.
 	m.stopIntroMusic()
-	m.sfx(audio.Win)
+	m.sfx(sfx.Win)
 }
 func (m *Model) stopVictorySound() {
 	if !m.victorySoundOn {
@@ -230,7 +235,7 @@ func (m *Model) stopVictorySound() {
 	}
 	m.victorySoundOn = false
 	if m.Audio != nil {
-		m.Audio.Stop(audio.Win)
+		m.Audio.Stop(sfx.Win)
 	}
 	if m.musicHook != nil {
 		m.musicHook("stop-victory")

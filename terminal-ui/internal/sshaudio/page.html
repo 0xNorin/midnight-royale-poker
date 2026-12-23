@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Midnight Royale — SSH Audio</title>
+<style>
+  :root { --bg:#0d101c; --panel:#1b1b2c; --accent:#ddb979; --text:#f3edde; --muted:#aba6b7; --good:#94c9aa; --bad:#e07a7a; }
+  body { margin:0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--text); display:flex; justify-content:center; padding:1.75rem 1rem; }
+  .card { width:100%; max-width:700px; background:var(--panel); border:1px solid var(--accent); border-radius:8px; padding:1.4rem; }
+  h1 { margin:0 0 0.25rem; color:var(--accent); font-size:1.2rem; letter-spacing:0.06em; }
+  .sub { color:var(--muted); margin:0 0 1rem; font-size:0.86rem; }
+  .ways { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:0.65rem; margin:0 0 1.1rem; }
+  .way { background:#121424; border:1px solid #2b2d44; border-radius:6px; padding:0.7rem 0.85rem; font-size:0.82rem; }
+  .way.active { border-color:var(--accent); }
+  .way b { color:var(--accent); display:block; margin-bottom:0.25rem; font-size:0.86rem; }
+  .way p { margin:0; color:var(--muted); line-height:1.4; }
+  .way code { display:inline-block; margin-top:0.35rem; background:#090b14; color:var(--text); padding:0.2rem 0.4rem; border-radius:3px; font-size:0.78rem; word-break:break-all; }
+  .way a { color:var(--accent); text-decoration:underline; margin-left:0.4rem; }
+  .copy-row { display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap; margin-top:0.4rem; }
+  .copy-row code { margin-top:0; flex:1 1 auto; }
+  button.mini { padding:0.25rem 0.55rem; font-size:0.75rem; font-weight:600; }
+  .row { display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.75rem 0; align-items:center; }
+  input { background:#0d101c; color:var(--text); border:1px solid var(--muted); border-radius:4px; padding:0.55rem 0.75rem; font:inherit; font-size:1rem; letter-spacing:0.12em; text-transform:uppercase; width:11.5rem; }
+  button { background:var(--accent); color:var(--bg); border:0; border-radius:4px; padding:0.55rem 0.95rem; font:inherit; font-weight:700; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--muted); }
+  button:disabled { opacity:0.5; cursor:not-allowed; }
+  .status { padding:0.6rem 0.8rem; background:#121424; border-radius:4px; margin:0.6rem 0; font-size:0.85rem; }
+  .good { color:var(--good); } .bad { color:var(--bad); } .muted { color:var(--muted); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:0.45rem; margin-top:0.7rem; font-size:0.8rem; color:var(--muted); }
+  .stat { background:#121424; padding:0.45rem 0.65rem; border-radius:4px; }
+  .stat b { color:var(--text); display:block; margin-top:0.15rem; }
+  #log { margin-top:0.75rem; background:#090b14; border:1px solid #2a2b42; border-radius:4px; padding:0.55rem; height:120px; overflow:auto; font-size:0.76rem; color:var(--muted); white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>MIDNIGHT ROYALE — SSH AUDIO</h1>
+  <p class="sub">SSH is text-only, so audio runs locally. Pick one option — or skip to play muted.</p>
+
+  <div class="ways">
+    <div class="way active">
+      <b>1. Browser (here — zero install)</b>
+      <p>Keep this tab open while playing. Sounds cache locally once (~1.1 MB). No game state leaves SSH.</p>
+      <div class="copy-row">
+        <button id="copyLinkBtn" class="secondary mini" type="button">Copy browser link</button>
+      </div>
+    </div>
+    <div class="way">
+      <b>2. Terminal helper (no browser)</b>
+      <p>Small local tool (<code>mraudio</code>) that caches sounds once in your user cache folder.<a id="helperDownload" href="#" style="display:none" target="_blank" rel="noopener">Download</a></p>
+      <div class="copy-row">
+        <code id="helperCmd">mraudio http://127.0.0.1:22223/ XXXX-XXXX</code>
+        <button id="copyHelperBtn" class="secondary mini" type="button">Copy command</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <label for="code" class="muted">Pair code:</label>
+    <input id="code" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12">
+    <button id="connectBtn">Enable Audio</button>
+    <button id="testBtn" class="secondary" disabled>Test Sound</button>
+    <button id="muteBtn" class="secondary" disabled>Mute</button>
+    <button id="skipBtn" class="secondary">Skip</button>
+  </div>
+
+  <div id="packInfo" class="status muted">Loading sound pack manifest…</div>
+  <div id="connStatus" class="status muted">Not paired. Enter the code from SSH (or open the link from SSH).</div>
+
+  <div class="stats">
+    <div class="stat">Bytes downloaded<b id="stBytes">0 B</b></div>
+    <div class="stat">Cache hits<b id="stCache">0</b></div>
+    <div class="stat">Decoded / Audio<b id="stAudio">0 tracks</b></div>
+    <div class="stat">Events scheduled<b id="stEvents">0</b></div>
+    <div class="stat">Event→Schedule delay<b id="stLatency">—</b></div>
+  </div>
+
+  <div id="log" aria-live="polite"></div>
+</div>
+<script>
+(() => {
+  const CACHE_NAME = 'midnight-royale-sound-pack-v1';
+  const els = {
+    code: document.getElementById('code'),
+    connect: document.getElementById('connectBtn'),
+    test: document.getElementById('testBtn'),
+    mute: document.getElementById('muteBtn'),
+    skip: document.getElementById('skipBtn'),
+    packInfo: document.getElementById('packInfo'),
+    connStatus: document.getElementById('connStatus'),
+    helperCmd: document.getElementById('helperCmd'),
+    helperDownload: document.getElementById('helperDownload'),
+    copyHelper: document.getElementById('copyHelperBtn'),
+    copyLink: document.getElementById('copyLinkBtn'),
+    stBytes: document.getElementById('stBytes'),
+    stCache: document.getElementById('stCache'),
+    stAudio: document.getElementById('stAudio'),
+    stEvents: document.getElementById('stEvents'),
+    stLatency: document.getElementById('stLatency'),
+    log: document.getElementById('log'),
+  };
+
+  function updateAudioStat() {
+    if (!els.stAudio) return;
+    const st = ctx ? ctx.state : 'none';
+    const srv = serverEnabled ? 'ON' : 'OFF';
+    els.stAudio.textContent = `${buffers.size} tracks (${st}, SSH ${srv})`;
+  }
+
+  let manifest = null;
+  let ctx = null;
+  let buffers = new Map();
+  let activeNodes = new Map();
+  let musicSource = null;
+  let musicGain = null;
+  let es = null;
+  let lastSeq = 0;
+  let localMuted = false;
+  let serverEnabled = true;
+  let wantMusic = false;
+  let downloadedBytes = 0;
+  let cacheHits = 0;
+  let eventsCount = 0;
+
+  function log(msg) {
+    const t = new Date().toISOString().slice(11, 23);
+    els.log.textContent += `[${t}] ${msg}\n`;
+    els.log.scrollTop = els.log.scrollHeight;
+  }
+
+  function fmtBytes(n) {
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + ' MB';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + ' kB';
+    return n + ' B';
+  }
+
+  async function sha256Hex(buf) {
+    const digest = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  let baseURL = (window.location && window.location.origin) ? (window.location.origin + '/') : 'http://127.0.0.1:22223/';
+  let lastKnownCode = '';
+
+  function currentHelperCmd() {
+    const codeHint = (els.code && els.code.value.trim()) || lastKnownCode || 'XXXX-XXXX';
+    return `mraudio ${baseURL} ${codeHint}`;
+  }
+
+  function currentBrowserLink() {
+    const codeHint = (els.code && els.code.value.trim()) || lastKnownCode;
+    return codeHint ? `${baseURL.replace(/\/+$/, '')}/#pair=${codeHint}` : baseURL;
+  }
+
+  function refreshHelperCmd() {
+    if (els.helperCmd) els.helperCmd.textContent = currentHelperCmd();
+  }
+
+  async function copyText(text, btn, defaultLabel) {
+    let ok = false;
+    try {
+      if (window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
+        await window.navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) {}
+    if (!ok && document && document.createElement && document.body && document.execCommand) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = !!document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    if (btn) {
+      btn.textContent = ok ? 'Copied!' : 'Copy failed';
+      setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
+    }
+    log(ok ? `Copied to clipboard: ${text}` : 'Clipboard copy unavailable in this browser.');
+  }
+
+  // Consume optional #pair=XXXX-XXXX fragment (never sent to HTTP servers) and
+  // immediately clear it from the address bar/history.
+  function consumeHashPairCode() {
+    try {
+      const loc = window.location;
+      if (!loc || !loc.hash) return;
+      const m = /^#pair=([A-Za-z0-9-]{4,16})$/.exec(loc.hash.trim());
+      if (!m) return;
+      const prefill = m[1].toUpperCase();
+      lastKnownCode = prefill;
+      els.code.value = prefill;
+      refreshHelperCmd();
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', (loc.pathname || '/') + (loc.search || ''));
+      }
+      els.connStatus.className = 'status good';
+      els.connStatus.textContent = 'Pair code loaded from SSH — click Enable Audio to start.';
+      if (els.connect && els.connect.focus) els.connect.focus();
+      log('Loaded one-time code from URL fragment and cleared address bar.');
+    } catch (_) {}
+  }
+
+  async function loadInfo() {
+    try {
+      const resp = await fetch('/api/info', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const info = await resp.json();
+      if (info.base_url) baseURL = info.base_url;
+      refreshHelperCmd();
+      if (els.helperDownload && info.helper_url) {
+        els.helperDownload.href = info.helper_url;
+        if (els.helperDownload.style) els.helperDownload.style.display = 'inline';
+      }
+    } catch (_) {}
+  }
+
+  async function loadManifest() {
+    try {
+      const resp = await fetch('/pack/manifest.json', { cache: 'no-cache' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      manifest = await resp.json();
+      els.packInfo.textContent =
+        `Pack v${manifest.version} (${manifest.codec_summary}): ` +
+        `SFX ${fmtBytes(manifest.total_sfx_bytes)} + Music ${fmtBytes(manifest.total_music_bytes)} = ` +
+        `${fmtBytes(manifest.total_bytes)} total (cached by SHA-256).`;
+    } catch (e) {
+      els.packInfo.className = 'status bad';
+      els.packInfo.textContent = 'Sound pack unavailable: ' + e.message;
+    }
+  }
+
+  async function fetchVerifiedTrack(track) {
+    const url = '/pack/' + encodeURIComponent(track.filename);
+    const cacheKey = url + '#sha256=' + track.sha256;
+    let cache = null;
+    try {
+      if ('caches' in window) cache = await caches.open(CACHE_NAME);
+    } catch (_) {}
+
+    if (cache) {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const buf = await hit.arrayBuffer();
+        if (buf.byteLength === track.bytes && (await sha256Hex(buf)) === track.sha256) {
+          cacheHits++;
+          els.stCache.textContent = String(cacheHits);
+          return buf;
+        }
+      }
+    }
+
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) throw new Error(`${track.filename}: HTTP ${resp.status}`);
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength !== track.bytes) {
+      throw new Error(`${track.filename}: size mismatch (${buf.byteLength} != ${track.bytes})`);
+    }
+    const gotHash = await sha256Hex(buf);
+    if (gotHash !== track.sha256) {
+      throw new Error(`${track.filename}: SHA-256 mismatch`);
+    }
+    downloadedBytes += buf.byteLength;
+    els.stBytes.textContent = fmtBytes(downloadedBytes);
+    if (cache) {
+      try {
+        await cache.put(cacheKey, new Response(buf.slice(0), { headers: { 'Content-Type': track.codec } }));
+      } catch (e) {
+        log('Cache write skipped (storage full/unavailable); keeping in-memory copy: ' + e.message);
+      }
+    }
+    return buf;
+  }
+
+  async function decodeTracks(list) {
+    for (const tr of list) {
+      try {
+        const raw = await fetchVerifiedTrack(tr);
+        if (ctx) {
+          const decoded = await ctx.decodeAudioData(raw.slice(0));
+          buffers.set(tr.id, decoded);
+          updateAudioStat();
+        }
+      } catch (e) {
+        log(`Track ${tr.id} failed (preserving any prior cached version): ${e.message}`);
+      }
+    }
+  }
+
+  function stopTrack(id) {
+    const nodes = activeNodes.get(id);
+    if (!nodes) return;
+    for (const n of nodes) { try { n.stop(); } catch (_) {} }
+    activeNodes.delete(id);
+  }
+
+  function stopMusic() {
+    if (musicSource) { try { musicSource.stop(); } catch (_) {} musicSource = null; }
+    musicGain = null;
+  }
+
+  function stopAll() {
+    for (const id of Array.from(activeNodes.keys())) stopTrack(id);
+    stopMusic();
+  }
+
+  function ensureAudioRunning() {
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().then(updateAudioStat).catch(() => {});
+    }
+  }
+
+  function playSFX(id) {
+    if (!ctx || localMuted || !serverEnabled) return;
+    const buf = buffers.get(id);
+    if (!buf) return;
+    ensureAudioRunning();
+    if (id !== 'card-slide') stopTrack(id);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    const list = activeNodes.get(id) || [];
+    list.push(src);
+    activeNodes.set(id, list);
+    src.onended = () => {
+      const cur = activeNodes.get(id);
+      if (cur) activeNodes.set(id, cur.filter(x => x !== src));
+    };
+    src.start(0);
+  }
+
+  function playMusic() {
+    if (!ctx || localMuted || !serverEnabled || musicSource) return;
+    const buf = buffers.get('intro-music');
+    if (!buf) return;
+    ensureAudioRunning();
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = buf;
+    src.loop = false;
+    gain.gain.setValueAtTime(1.0, ctx.currentTime);
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.onended = () => {
+      if (musicSource === src) {
+        musicSource = null;
+        musicGain = null;
+        wantMusic = false;
+      }
+    };
+    src.start(0);
+    musicSource = src;
+    musicGain = gain;
+  }
+
+  function fadeMusic(ms) {
+    if (!ctx || !musicGain || !musicSource) { stopMusic(); return; }
+    const dur = Math.max(0.05, (ms || 3500) / 1000);
+    const src = musicSource;
+    const now = ctx.currentTime;
+    musicGain.gain.cancelScheduledValues(now);
+    musicGain.gain.setValueAtTime(musicGain.gain.value, now);
+    musicGain.gain.linearRampToValueAtTime(0.0001, now + dur);
+    setTimeout(() => { if (musicSource === src) stopMusic(); }, dur * 1000 + 60);
+  }
+
+  function handleAudioEvent(ev) {
+    if (typeof ev.seq === 'number' && ev.seq <= lastSeq && ev.type !== 'sync' && ev.type !== 'revoke') {
+      return; // ignore duplicate or stale sequence
+    }
+    if (typeof ev.seq === 'number' && ev.seq > lastSeq) lastSeq = ev.seq;
+    eventsCount++;
+    els.stEvents.textContent = String(eventsCount);
+    if (ev.server_unix_ms) {
+      const delay = Math.max(0, Date.now() - ev.server_unix_ms);
+      els.stLatency.textContent = `${delay} ms (schedule)`;
+    }
+    serverEnabled = !!ev.enabled;
+    updateAudioStat();
+    log(`Event #${ev.seq}: ${ev.type}${ev.id ? ' ' + ev.id : ''} (enabled=${serverEnabled}, music=${!!ev.music_active})`);
+    switch (ev.type) {
+      case 'play': playSFX(ev.id); break;
+      case 'stop': stopTrack(ev.id); break;
+      case 'music_play': wantMusic = true; playMusic(); break;
+      case 'music_fade': wantMusic = false; fadeMusic(ev.fade_ms); break;
+      case 'music_stop': wantMusic = false; stopMusic(); break;
+      case 'mute': wantMusic = false; stopAll(); break;
+      case 'sync':
+        wantMusic = !!(ev.enabled && ev.music_active);
+        if (!ev.enabled) stopAll();
+        else if (wantMusic) playMusic();
+        else stopMusic();
+        break;
+      case 'revoke':
+        wantMusic = false;
+        stopAll();
+        if (es) { es.close(); es = null; }
+        els.connStatus.className = 'status muted';
+        els.connStatus.textContent = 'SSH session ended — pairing revoked.';
+        els.connect.disabled = false;
+        log('Session closed; pairing revoked.');
+        break;
+    }
+  }
+
+  els.connect.addEventListener('click', async () => {
+    const code = els.code.value.trim();
+    if (!code) { log('Enter the one-time pairing code from SSH first.'); return; }
+    els.connect.disabled = true;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        ctx = new AudioCtx();
+        if (ctx.state === 'suspended') await ctx.resume();
+      } else {
+        log('Web Audio API unavailable; running in silent verification mode.');
+      }
+      if (!manifest) await loadManifest();
+      const resp = await fetch('/api/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      if (!resp.ok) throw new Error(await resp.text() || ('HTTP ' + resp.status));
+      const paired = await resp.json();
+      els.code.value = ''; // clear secret code from DOM immediately
+      els.mute.disabled = false;
+      els.connStatus.className = 'status good';
+      els.connStatus.textContent = 'Paired to SSH session. Loading SFX first…';
+      log('Paired! Loading SFX tracks first…');
+
+      // Load SFX first for fast startup, then music in the background.
+      await decodeTracks(manifest.sfx);
+      if (els.test && buffers.has('blip')) els.test.disabled = false;
+      log(`SFX ready (${buffers.size}/${manifest.sfx.length} decoded).`);
+      els.connStatus.textContent = 'Connected — SFX ready, loading intro music…';
+
+      es = new EventSource(paired.events_url);
+      es.onmessage = (msg) => {
+        try { handleAudioEvent(JSON.parse(msg.data)); } catch (_) {}
+      };
+      es.onerror = () => {
+        log('Event stream interrupted; browser will retry until session ends.');
+      };
+
+      await decodeTracks(manifest.music);
+      log(`Intro music ready (${buffers.size} total tracks decoded, AudioContext=${ctx ? ctx.state : 'none'}).`);
+      if (ctx && buffers.size === 0) {
+        els.connStatus.className = 'status bad';
+        els.connStatus.textContent = 'Connected, but this browser could not decode Ogg Vorbis audio. Try Chrome, Edge, or Firefox.';
+      } else {
+        els.connStatus.textContent = 'Connected — all local audio cached and ready.';
+      }
+      updateAudioStat();
+      if (wantMusic && serverEnabled && !localMuted && !musicSource) {
+        playMusic();
+      } else if (paired.state && paired.state.music_active && serverEnabled && !localMuted && !musicSource) {
+        wantMusic = true;
+        playMusic();
+      }
+    } catch (e) {
+      els.connStatus.className = 'status bad';
+      els.connStatus.textContent = 'Pairing failed: ' + e.message;
+      els.connect.disabled = false;
+      log('Error: ' + e.message);
+    }
+  });
+
+  if (els.code) {
+    els.code.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !els.connect.disabled) els.connect.click();
+    });
+    els.code.addEventListener('input', () => {
+      lastKnownCode = els.code.value.trim().toUpperCase();
+      refreshHelperCmd();
+    });
+  }
+
+  if (els.copyHelper) {
+    els.copyHelper.addEventListener('click', () => copyText(currentHelperCmd(), els.copyHelper, 'Copy command'));
+  }
+  if (els.copyLink) {
+    els.copyLink.addEventListener('click', () => copyText(currentBrowserLink(), els.copyLink, 'Copy browser link'));
+  }
+
+  if (els.test) {
+    els.test.addEventListener('click', async () => {
+      if (!ctx) return;
+      if (ctx.state === 'suspended') await ctx.resume();
+      const buf = buffers.get('blip');
+      if (!buf) { log('Test sound unavailable: blip not decoded yet.'); return; }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      updateAudioStat();
+      log(`Played local test sound (AudioContext=${ctx.state}).`);
+    });
+  }
+
+  els.mute.addEventListener('click', () => {
+    localMuted = !localMuted;
+    els.mute.textContent = localMuted ? 'Unmute' : 'Mute';
+    if (localMuted) stopAll();
+    else if (wantMusic && serverEnabled) playMusic();
+    log(localMuted ? 'Local playback muted.' : 'Local playback unmuted.');
+  });
+
+  els.skip.addEventListener('click', () => {
+    stopAll();
+    if (es) { es.close(); es = null; }
+    els.connStatus.className = 'status muted';
+    els.connStatus.textContent = 'Skipped — you can play Midnight Royale over SSH with sound off.';
+  });
+
+  consumeHashPairCode();
+  loadInfo();
+  loadManifest();
+})();
+</script>
+</body>
+</html>

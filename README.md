@@ -11,13 +11,14 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.1.1-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.3.1-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/">Play</a> ·
+  <a href="https://play.0xnorin.app/highscores">High Scores</a> ·
   <a href="https://0xnorin.app/docs/">Manual</a> ·
   <a href="https://0xnorin.app/midnight-royale/changelog/">Changelog</a> ·
   <a href="https://0xnorin.app/docs/midnight-royale/about/licensing/">Licensing</a>
@@ -72,7 +73,7 @@ personal bests and preferences are saved locally.
 Download a build for your platform from
 **[0xnorin.app/midnight-royale](https://0xnorin.app/midnight-royale/)** —
 Windows 64-bit, Linux x86_64 and arm64, macOS Apple Silicon and Intel, each
-about 16 MB. SHA-256 checksums are published alongside the archives.
+about 9 MB zipped. SHA-256 checksums are published alongside the archives.
 
 The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 or
 larger is recommended. A smaller window shows a resize hint instead of the table.
@@ -93,8 +94,17 @@ go build -o midnight-royale .
 ./midnight-royale --validate-assets   # verifies 180 scenes / 36 characters
 ```
 
-There is exactly one build: everything in this tree is 2.1.1, the free edition.
+There is exactly one build: everything in this tree is 2.3.1, the free edition.
 `terminal-ui/VERSION` is the single authoritative version source.
+
+An optional single-codebase Wish SSH server (`cmd/mrssh`) is also included in
+the same Go module for local or self-hosted SSH play (with optional Save Code
+player profiles and public High Scores API when `MR_PROFILE_DB` is configured).
+The desktop client syncs progress automatically via a locally stored private
+Save Code (pass `--offline` or `MR_OFFLINE=1` to stay strictly local) and never
+imports SSH or SQLite dependencies. See
+[`terminal-ui/docs/SSH.md`](terminal-ui/docs/SSH.md) and
+[`terminal-ui/docs/TESTING.md`](terminal-ui/docs/TESTING.md).
 
 ## This repository
 

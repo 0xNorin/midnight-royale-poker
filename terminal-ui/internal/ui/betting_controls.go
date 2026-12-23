@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/charmbracelet/x/ansi"
+	"midnight-royale/internal/cell"
 )
 
 // Keep the engine's action indexes unchanged; the two UI-only controls follow
@@ -46,8 +46,8 @@ func (m *Model) betControls(c *Canvas, rightX, y int, t Theme) int {
 		return rightX
 	}
 	minus := m.sym("−", "-")
-	minusX := rightX - ansi.StringWidth(" "+minus+" ")
-	plusX := minusX - 1 - ansi.StringWidth(" + ")
+	minusX := rightX - (cell.PlainWidth(minus) + 2)
+	plusX := minusX - 1 - 3
 	for index, button := range []struct {
 		x         int
 		label, id string
@@ -57,8 +57,8 @@ func (m *Model) betControls(c *Canvas, rightX, y int, t Theme) int {
 		if c.HoverID == button.id && bg == t.Accent {
 			bg = betFocusGold
 		}
-		c.put(button.x, y, paint(label, t.BG, bg, m.Focus == button.id))
-		c.hit(button.id, button.x, y, ansi.StringWidth(label), 1)
+		c.putStyled(button.x, y, label, t.BG, bg, m.Focus == button.id)
+		c.hit(button.id, button.x, y, cell.PlainWidth(label), 1)
 	}
 	return plusX - 3
 }

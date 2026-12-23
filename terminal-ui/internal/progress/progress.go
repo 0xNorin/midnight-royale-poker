@@ -1,5 +1,5 @@
 // Package progress implements Midnight Royale's local earned-artwork and
-// preference persistence. Purchase authority, the active level, chips, hand,
+// preference persistence. The active level, chips, hand,
 // and match state deliberately live elsewhere.
 package progress
 
@@ -35,7 +35,7 @@ var (
 )
 
 // CharacterProgress stores only additive, game-earned artwork. Installed
-// content and entitlements are intentionally absent: they can make earned art
+// content is intentionally absent: it can make earned art
 // renderable, but can never earn it.
 type CharacterProgress struct {
 	EarnedImages []int `json:"earned_images,omitempty"`
@@ -218,17 +218,6 @@ func DevelopmentPath() (string, error) {
 type Store struct {
 	path       string
 	loadFailed bool
-}
-
-// NamespacedPath resolves the edition-specific local save path inside the
-// requested appdata namespace, keeping edition saves separate from the
-// canonical 0xNorin production save.
-func NamespacedPath(namespace appdata.Namespace) (string, error) {
-	dir, err := appdata.Dir(namespace)
-	if err != nil {
-		return "", fmt.Errorf("progress: namespaced data directory: %w", err)
-	}
-	return filepath.Join(dir, "save.json"), nil
 }
 
 func NewStore(path string) *Store { return &Store{path: path} }
@@ -490,6 +479,10 @@ func validateScoreCompatibility(data *Data) error {
 }
 
 func (s *Store) writePayload(payload []byte) error {
+	return s.replace(payload, (*os.File).Write)
+}
+
+func (s *Store) replace(payload []byte, write func(*os.File, []byte) (int, error)) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("progress: create directory: %w", err)
 	}
@@ -508,7 +501,7 @@ func (s *Store) writePayload(payload []byte) error {
 	if err := tmp.Chmod(0o600); err != nil {
 		return fmt.Errorf("progress: secure temporary save: %w", err)
 	}
-	if _, err := tmp.Write(payload); err != nil {
+	if _, err := write(tmp, payload); err != nil {
 		return fmt.Errorf("progress: write temporary save: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {

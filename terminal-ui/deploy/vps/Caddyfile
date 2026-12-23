@@ -1,0 +1,62 @@
+{
+	email admin@0xnorin.app
+}
+
+play.0xnorin.app {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Static mraudio terminal helper downloads + SHA256SUMS (read-only).
+	redir /downloads /downloads/ permanent
+	handle_path /downloads/* {
+		root * /opt/midnight-royale/downloads
+		file_server browse
+	}
+
+	# Private desktop-sync Profile API (Save Code via Authorization: Bearer only).
+	@profile_api path /api/profile /api/profile/*
+	handle @profile_api {
+		reverse_proxy 127.0.0.1:22224 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Public read-only High Scores JSON API (consumed by 0xnorin.app EmDash & /highscores).
+	@highscores_api path /api/highscores /api/highscores/*
+	handle @highscores_api {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:22224 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Retro C64 / 80s arcade hall High Scores page.
+	@highscores_ui path /highscores /highscores/*
+	handle @highscores_ui {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:22224 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# SSE event stream: NEVER compress (compression buffers small SSE frames!)
+	# and flush every event immediately with zero proxy buffering.
+	handle /api/events {
+		reverse_proxy 127.0.0.1:22223 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Audio receiver UI, pairing endpoint, and SHA-256 verified sound pack.
+	handle {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:22223 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}

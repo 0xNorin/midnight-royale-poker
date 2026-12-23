@@ -128,9 +128,6 @@ func (l *Logger) Debugf(format string, args ...any) {
 	l.Printf("debug: "+format, args...)
 }
 
-// Path returns the current log file path.
-func (l *Logger) Path() string { return filepath.Join(l.dir, l.name) }
-
 // Close flushes and closes the log file.
 func (l *Logger) Close() error {
 	l.mu.Lock()

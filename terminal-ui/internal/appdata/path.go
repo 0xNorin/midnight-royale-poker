@@ -15,9 +15,6 @@ type Namespace string
 const (
 	Production  Namespace = "production"
 	Development Namespace = "development"
-	ReleaseTest Namespace = "release-test"
-	ETNTestnet  Namespace = "etn-testnet"
-	Staging     Namespace = "staging"
 )
 
 // Dir returns the application user-data root for the requested namespace.
@@ -33,12 +30,6 @@ func dirFor(goos string, namespace Namespace, getenv func(string) string, userHo
 	case Production:
 	case Development:
 		appDir += "-Development"
-	case ReleaseTest:
-		appDir += "-ReleaseTest"
-	case ETNTestnet:
-		appDir += "-ETN-Testnet"
-	case Staging:
-		appDir += "-Staging"
 	default:
 		return "", fmt.Errorf("app data: unknown namespace %q", namespace)
 	}

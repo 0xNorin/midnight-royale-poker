@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0819">
+<meta name="description" content="Midnight Royale public Royal Score Hall of Fame — collection leaderboards for Grand Riviera Hotel, Azure Palms Resort, and Starlight Lodge.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23140e29' d='M0 0h24v24H0z'/%3E%3Cpath fill='%23ffcb62' d='M1 5l6 5 5-7 5 7 6-5-2 11H3zM3 18h18v2H3z'/%3E%3C/svg%3E">
+<title>Midnight Royale — Hall of Fame | 0xNorin</title>
+<style>
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/highscores/fonts/ibm-plex-mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/highscores/fonts/ibm-plex-mono-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/highscores/fonts/ibm-plex-mono-600.woff2") format("woff2");
+}
+:root {
+  color-scheme: dark;
+  --ink: #0b0819;
+  --panel: #140e29;
+  --raised: #20163a;
+  --line: #483261;
+  --line-soft: #a478db4d;
+  --text: #f4efff;
+  --muted: #d3cbe7;
+  --dim: #b7a7cf;
+  --signal: #75e7ff;
+  --pink: #ff64bd;
+  --term-green: #ff81ce;
+  --gold: #ddb979;
+  --green: #5ad1a0;
+  --accent: var(--gold);
+  --width: min(1060px, 94%);
+  font-family: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  font-feature-settings: "ss02", "zero";
+  background: var(--ink);
+  color: var(--text);
+  scrollbar-color: var(--line) var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 50% 45%, #27103e, transparent 75%) }
+a { color: var(--signal); text-decoration: none }
+button { border: none; border-radius: 0; padding: 0; color: inherit; font: inherit; background: none; cursor: pointer }
+button:disabled { cursor: wait }
+a:hover, button:hover { color: white }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; position: relative; z-index: 1 }
+::selection { background: var(--signal); color: var(--ink) }
+[hidden] { display: none !important }
+svg { display: block; flex-shrink: 0 }
+.icon { width: 18px; height: 18px; fill: currentColor }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+
+.controls, .controls button, footer, .command, .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Unified 0xNorin site header — matches 0xnorin.app/midnight-royale/ pixel-for-pixel */
+.site-header-bar {
+  position: relative;
+  z-index: 40;
+  width: 100%;
+  background: var(--ink);
+  border-bottom: 1px solid transparent;
+}
+.site-header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  width: min(100% - 7vw, 1344px);
+  min-height: 72px;
+  margin-inline: auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  line-height: 1.2;
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+.wordmark-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+}
+.site-header-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2.4vw, 38px);
+}
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.site-nav a {
+  color: #e9eefb;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+.site-nav a + a {
+  border-left: 1px solid var(--line-soft);
+  padding-left: 16px;
+}
+.site-nav a:hover,
+.site-nav a:focus-visible { color: var(--signal) }
+.site-nav a[aria-current="page"] { color: var(--pink) }
+
+.demo-controls { display: flex; gap: 6px; align-items: center }
+.demo-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 38px;
+  min-width: 36px;
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--muted);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.demo-controls button:hover { color: white }
+.meters { display: flex; gap: 2px; align-items: end; height: 16px }
+.meters i {
+  height: 100%;
+  width: 3px;
+  background: var(--signal);
+  transform-origin: bottom;
+  transform: scaleY(.4);
+}
+.meters i:nth-child(even) { background: var(--pink) }
+.meters i:nth-child(2) { transform: scaleY(.8); animation-delay: -.25s }
+.meters i:nth-child(3) { transform: scaleY(.55); animation-delay: -.15s }
+.meters i:nth-child(4) { transform: scaleY(.95); animation-delay: -.33s }
+.meters i:nth-child(5) { transform: scaleY(.6); animation-delay: -.1s }
+#sfx[aria-pressed="true"] .meters i {
+  background: var(--term-green);
+  animation-name: bounce;
+  animation-duration: .45s;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  will-change: transform;
+}
+@keyframes bounce { from { transform: scaleY(.23) } to { transform: scaleY(1) } }
+.still .pause, :root:not(.still) .play { display: none }
+
+.xmenu { position: relative; flex-shrink: 0 }
+.xmenu-trigger,
+.nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.nav-toggle { display: none; flex-direction: column; gap: 4px }
+.nav-toggle-bar { display: block; width: 14px; height: 1.5px; background: currentColor }
+.xmenu-trigger:hover,
+.xmenu-trigger:focus-visible,
+.nav-toggle:hover,
+.nav-toggle:focus-visible { color: var(--signal); border-color: var(--signal) }
+.x-logo { width: 16px; height: 16px; display: block }
+.xmenu-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px oklch(100% 0 0 / 0.07);
+}
+.xmenu-item {
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.xmenu-item:hover,
+.xmenu-item:focus-visible { color: var(--signal); background: var(--raised) }
+
+.brand span { color: var(--pink) }
+.command {
+  height: 36px;
+  background: #18102f;
+  border: 1px solid var(--line);
+  padding: 0 11px;
+  color: var(--signal);
+}
+.command:hover { border-color: currentColor }
+.good { color: var(--green) }
+
+/* A crisp low-resolution bay behind a separate, scalable arcade marquee. */
+.hero {
+  height: clamp(255px, 23vw, 356px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(#100923, #541465 65%, #230e41);
+  display: grid;
+  place-items: center;
+}
+#bay, .hero::after { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+#bay { image-rendering: pixelated; z-index: -1 }
+.hero::after {
+  content: "";
+  background: repeating-linear-gradient(transparent 0 2px, #06051b22 2px 3px);
+}
+.marquee { width: min(62%, 890px); text-align: center; transform: translateY(-3%); user-select: none }
+.brand {
+  justify-content: center;
+  text-transform: uppercase;
+  font-size: clamp(.85rem, 1.45vw, 1.35rem);
+  letter-spacing: .33em;
+  font-weight: bold;
+  text-shadow: 0 2px 1px #190928, 0 0 13px #ee73ff;
+  gap: .85em;
+}
+.brand span { font-size: 1.3em; letter-spacing: 0 }
+.brand::before, .brand::after { content: ""; width: 11%; height: 2px; background: linear-gradient(90deg, transparent, var(--pink)) }
+.brand::after { transform: scaleX(-1) }
+h1 { margin: 1.6% 0 0; position: relative; filter: drop-shadow(0 5px 0 #160725) drop-shadow(0 0 14px #4e0060) }
+h1 svg { width: 100%; overflow: visible }
+.crown { width: 9%; min-width: 46px; margin: 0 auto 1%; filter: drop-shadow(0 0 9px #ff805d88) }
+.shine { position: absolute; width: 4.5%; aspect-ratio: 1; background: white; clip-path: polygon(50% 0,57% 42%,100% 50%,57% 58%,50% 100%,43% 58%,0 50%,43% 42%); animation: sparkle 4.6s infinite }
+.shine.a { top: -10%; left: 7% }
+.shine.b { top: 46%; right: 12%; animation-delay: -2s }
+@keyframes sparkle { 0%, 36%, 100% { transform: scale(0) } 18% { transform: scale(1) } }
+.ticker {
+  background: #110b25;
+  border-top: 2px solid var(--pink);
+  border-bottom: 1px solid #6d4291;
+  box-shadow: 0 -2px 14px #ff52ac66, 0 3px 24px #75127840;
+  overflow: hidden;
+  position: relative;
+}
+.track { display: flex; width: max-content; animation: scroll 48s linear infinite }
+.track div { display: flex; align-items: center; gap: 30px; padding: 9px 15px; font-size: .82rem; font-weight: bold; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; white-space: nowrap }
+.track b { color: var(--pink); font-size: 1.1rem }
+.track b:nth-of-type(even), .track span { color: var(--signal) }
+.track em { font-style: normal; color: var(--gold) }
+.ticker:hover .track, .still * { animation-play-state: paused }
+@keyframes scroll { to { transform: translateX(-50%) } }
+@media (prefers-reduced-motion: reduce) {
+  html:not(.animate) * { animation: none }
+}
+
+main { width: var(--width); margin: clamp(22px, 3vw, 40px) auto 0 }
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px }
+.tabs:not([hidden]) { min-height: 61px }
+.tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(8px, 1vw, 16px);
+  font-size: clamp(.84rem, 1.28vw, 1rem);
+  font-weight: bold;
+  padding: 14px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  color: var(--muted);
+}
+.tab svg { width: 34px; height: 32px; color: var(--hotel) }
+kbd { font: inherit; font-size: .73rem; font-weight: normal; border: 1px solid #5c4679; color: var(--muted); padding: 3px 5px }
+.tab:hover { background: var(--raised); color: white }
+.tab[aria-selected=true] {
+  color: var(--hotel);
+  border-color: var(--hotel);
+  box-shadow: inset 0 3px var(--hotel);
+  background: linear-gradient(color-mix(in srgb, var(--hotel) 13%, var(--panel)), var(--raised));
+}
+.tab[aria-selected=true] kbd { color: inherit; border-color: inherit }
+.tab[aria-selected=true] svg { filter: drop-shadow(0 0 7px color-mix(in srgb, var(--hotel) 50%, transparent)) }
+#cabinet {
+  border: 1px solid var(--line);
+  border-top-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 10px 40px #07051288;
+}
+#board { background: linear-gradient(90deg, #120d24, #1c1134 50%, #120d24) }
+.heading, .row {
+  display: grid;
+  grid-template-columns: 12% 1fr 27% 19%;
+  align-items: center;
+  padding: 0 3%;
+  gap: 1%;
+}
+.heading { background: var(--raised); color: var(--muted); min-height: 44px; border-bottom: 1px solid var(--line); text-transform: uppercase; letter-spacing: .14em; font-weight: bold; font-size: .76rem }
+.heading :last-child { grid-column: 3/-1; text-align: right }
+.row { min-height: 50px; border-bottom: 1px solid #40285c; font-size: .98rem }
+.row:last-child { border: none }
+.row:hover { background-color: #ffffff08 }
+.rank { color: var(--medal,var(--muted)); display: flex; align-items: center; gap: .5em; font-weight: bold }
+.rank svg { width: 32px }
+.player { overflow-wrap: anywhere; padding: 10px 0 }
+.points { font-weight: bold; text-align: right; font-size: 1.1em }
+.row:first-child { background: linear-gradient(90deg, #ffffff0a, transparent); min-height: 74px; color: var(--gold); font-size: 1.24rem; font-weight: bold }
+.row small { display: block; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; font-size: .65rem; margin-top: 4px }
+.meter { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: .8rem }
+.meter i { height: 8px; flex: 1; background: #382652; mask-image: repeating-linear-gradient(to right, black 0 8px, transparent 8px 10px) }
+.meter i::before { content: ""; display: block; width: var(--pct); background: var(--medal,var(--accent)); height: 100% }
+.meter span { width: 4ch; text-align: right }
+.empty {
+  text-align: center;
+  position: relative;
+  padding: 24px 12px 29px;
+  background: radial-gradient(ellipse at 50% 30%, #73257740, transparent 52%);
+}
+.empty::before, .empty::after {
+  content: "♠   ♥\A   ♦   ♣\A♥   ♠";
+  position: absolute;
+  white-space: pre;
+  top: 50%;
+  left: 6%;
+  transform: translateY(-50%);
+  color: #a879ff15;
+  font: bold clamp(24px,3.7vw,48px)/1.5 monospace;
+  pointer-events: none;
+}
+.empty::after { left: auto; right: 6%; transform: translateY(-50%) scaleX(-1) }
+.prize { margin: 0 auto 10px; width: 164px; max-width: 54%; overflow: visible }
+.empty h2 { margin: 0; font-size: clamp(1.15rem, 2vw, 1.5rem); letter-spacing: -.04em }
+.empty p { text-wrap: balance; margin: 9px auto 0; color: var(--muted); font-size: .9rem; line-height: 1.6 }
+.empty strong { color: var(--accent) }
+.empty a { display: inline-block; margin-top: 13px; font-size: .86rem }
+.controls { min-height: 51px; border-top: 1px solid var(--line); padding: 6px 3%; color: var(--muted); font-size: .8rem; gap: 16px }
+#max { margin-right: auto }
+#max span { color: var(--accent); font-weight: bold }
+#status::before { content: ""; display: inline-block; width: 7px; height: 7px; background: currentColor; margin-right: 9px }
+.controls button { color: var(--signal); min-height: 36px; gap: 7px }
+.controls button:hover { color: white }
+.controls svg { width: 15px }
+footer { width: var(--width); margin: 20px auto 0; padding-bottom: 26px; font-size: .82rem; color: var(--muted); gap: 20px; flex-wrap: wrap }
+footer a { color: var(--muted) }
+.command { height: 38px; gap: 12px; margin-right: auto }
+.command b { color: var(--pink) }
+.command svg { width: 16px }
+@media (max-width: 900px) {
+  .site-header-nav { gap: 10px }
+  .site-nav { gap: 9px }
+  .site-nav a + a { padding-left: 9px }
+  .site-nav a, .demo-controls button { font-size: 12px }
+  .wordmark-logo { height: 22px }
+}
+@media (max-width: 880px) {
+  .marquee { width: 74% }
+  .tab kbd { display: none }
+  .empty::before, .empty::after { font-size: 22px }
+  .rank svg { width: 23px }
+}
+@media (max-width: 825px) {
+  #sfx > span:last-child { display: none }
+  .demo-controls { gap: 0 }
+}
+@media (max-width: 730px) {
+  .site-header-nav { gap: 6px }
+  .wordmark-logo { height: 19px }
+}
+@media (max-width: 700px) {
+  :root { --width: calc(100% - 24px) }
+  .empty::before, .empty::after { display: none }
+  .hero { height: 230px }
+  .marquee { width: 93%; transform: translateY(-11%) }
+  .brand { font-size: .75rem; letter-spacing: .22em; gap: .65em }
+  h1 { margin-top: 3% }
+  .crown { margin-bottom: 2% }
+  .track div { font-size: .71rem; padding-block: 5px }
+  .tabs { gap: 4px }
+  .tabs:not([hidden]) { min-height: 82px }
+  .tab { flex-direction: column; gap: 6px; font-size: .79rem; padding: 11px 3px; line-height: 1.3 }
+  .tab span { max-width: 14ch; text-wrap: balance }
+  .tab svg { width: 28px; height: 26px }
+  .heading, .row { grid-template-columns: 17% 1fr 13% 25% }
+  .heading { font-size: .66rem; letter-spacing: .08em; min-height: 38px }
+  .row, .row:first-child { font-size: .86rem }
+  .row small { font-size: .57rem }
+  .meter { font-size: .7rem; justify-content: end }
+  .meter i { display: none }
+  .rank { gap: 2px }
+  .rank svg { width: 19px }
+  .empty { padding: 20px 12px 24px }
+  .empty p { max-width: 38ch; font-size: .82rem }
+  .prize { width: 138px }
+  .controls { font-size: .73rem; column-gap: 9px }
+  #refresh span { display: none }
+  .controls button { width: 32px; justify-content: center; margin-right: -5px }
+  footer { justify-content: center; gap: 16px; font-size: .74rem }
+  .command { width: 100%; justify-content: center; font-size: .87rem }
+}
+@media (max-width: 620px) {
+  .site-header { width: min(100% - 32px, 1344px); min-height: 58px }
+  .site-header-nav { gap: 10px }
+  .nav-toggle { display: inline-flex }
+  .site-nav {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 60;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    min-width: 184px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: 0 0 0 1px oklch(100% 0 0 / 0.07);
+  }
+  .site-nav.is-open { display: flex }
+  .site-nav a {
+    padding: 12px 16px;
+    font-size: 13px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .site-nav a + a { border-left: none; padding-left: 16px }
+  .site-nav a:last-child { border-bottom: none }
+}
+@media (max-width: 380px) {
+  .tab { font-size: .7rem; padding-inline: 1px }
+  .controls { font-size: .66rem; column-gap: 4px; padding: 4px 2% }
+  .rank svg { width: 16px }
+  #max span, #status { white-space: nowrap }
+  .row, .row:first-child { font-size: .79rem }
+  .brand { font-size: .67rem }
+}
+@media (max-width: 370px) {
+  .wordmark-logo { height: 16px }
+  .site-header-nav { gap: 4px }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <path id="crown" d="M1 3h2v2h2v2h2V5h2V3h2V1h2v2h2v2h2v2h2V5h2V3h2v3h-1v3h-1v3H3V9H2V6H1zm2 10h18v2H3z"/>
+    <path id="spade" d="M6 0h2v2h2v2h2v2h2v5h-2v1H9v-1H8v2h2v2H4v-2h2v-2H5v1H2v-1H0V6h2V4h2V2h2z"/>
+    <g id="grand-riviera-hotel" fill="currentColor">
+      <path d="M15 0h2v4h3v3h3v6h5v14h3v2H1v-2h3V13h5V7h3V4h3z"/>
+      <path fill="#231431" d="M6 16h2v3H6zm0 5h2v3H6zm18-5h2v3h-2zm0 5h2v3h-2zM11 9h2v11h-2zm4 0h2v11h-2zm4 0h2v11h-2zm-6 14h6v6h-6z"/>
+    </g>
+    <g id="azure-palms-resort" fill="currentColor">
+      <path d="M12 25v-7h2v-6h-3v3H8v4H6v-7h2v-2h4V9H7v1H2v2H0V8h3V6h7V5H8V3H4V1h7v2h3v3h2V3h3V1h7v2h-4v2h-2v2h6v2h3v4h-3v-2h-6v2h2v6h-2v-3h-2v-3h-2v7h-1v5h8v2h5v2H2v-2h5v-2z"/>
+    </g>
+    <g id="starlight-lodge" fill="currentColor">
+      <path d="M15 0h2v3h3v2h-3v3h-2V5h-3V3h3zM6 9h2v4h2v4h2v3h-2v2H4v-2H2v-3h2v-4h2zm18 0h2v4h2v4h2v3h-2v2h-6v-2h-2v-3h2v-4h2zM1 24h30v4H1z"/>
+      <path stroke="#211630" stroke-width="1.5" d="M6 21l10-11 10 11h-3v7H9v-7z"/>
+      <path fill="#211630" d="M14 21h4v7h-4z"/>
+    </g>
+  </defs>
+</svg>
+<header class="site-header-bar">
+  <div class="site-header">
+    <a class="wordmark" href="https://0xnorin.app/" aria-label="0xNorin.app home">
+      <svg class="wordmark-logo" viewBox="0 0 493.22 112.29" fill="#f8f8ff" role="img" aria-label="0xNorin">
+        <path d="M203.56,22.92c-21.53,0-38.98,17.45-38.98,38.98v38.98h18.71v-38.98c0-11.2,9.08-20.27,20.27-20.27s20.27,9.08,20.27,20.27v38.98h18.71v-38.98c0-21.53-17.45-38.98-38.98-38.98Z"/>
+        <path d="M286.2,22.92c-21.53,0-38.98,17.45-38.98,38.98s17.45,38.98,38.98,38.98,38.98-17.45,38.98-38.98-17.45-38.98-38.98-38.98ZM286.2,82.18c-11.2,0-20.27-9.08-20.27-20.27s9.08-20.27,20.27-20.27,20.27,9.08,20.27,20.27-9.08,20.27-20.27,20.27Z"/>
+        <rect x="389.12" y="65.03" width="18.71" height="35.86"/>
+        <path d="M368.85,22.92c-21.53,0-38.98,17.45-38.98,38.98v38.98h18.71v-38.98c0-11.2,9.08-20.27,20.27-20.27,5.6,0,10.67,2.27,14.33,5.94l13.23-13.23c-7.05-7.05-16.8-11.42-27.57-11.42Z"/>
+        <circle cx="398.47" cy="52.55" r="9.36"/>
+        <path d="M451.49,22.92c-21.53,0-38.98,17.45-38.98,38.98v38.98h18.71v-38.98c0-11.2,9.08-20.27,20.27-20.27s20.27,9.08,20.27,20.27v38.98h18.71v-38.98c0-21.53-17.45-38.98-38.98-38.98Z"/>
+        <path d="M78.76,25.71c3.06,33.08-24.92,81.75-49.26,84-12.86,1.19-25.79-10.71-26.63-19.7-.9-9.74,3.46-22.48,9.12-33.45-.57-2.09-.92-4.45-1.15-6.94-.61-6.62,22.77-45.17,43.49-47.08,5.37-.5,22.65,3.95,24.43,23.17ZM19.79,101.42c26.84-2.48,52.53-43.26,48.88-82.71-1.43-15.48-20.31-7.19-36.35,14.06,3.9,1.28,11.15,7.53,11.35,9.78.23,2.5-3.9-2.66-15.07,11.34-11.29,14.01-21.43,48.69-8.82,47.53Z"/>
+        <path d="M158.33,61.28c-1.71,4.69-14.05,37.31-27.03,38.51-9.74.9-17.58-4.92-23.79-13.54-7.41,9.75-14.16,17.05-18.03,17.41-3.37.31-10.52-4.82-10.81-7.94s2.01-1.44,4.25-1.65c5.87-.54,12.67-7.34,19.26-16.39-4.45-8.65-7.74-18.3-9.62-26.43-2.26,6.88-5.66,17.77-7.43,21.71-1.14,2.62-8.29-3.89-7.41-6.62.65-2.45,10.42-30.3,12.96-32.8.11-.14.23-.27.35-.28,4.12-.38,10.4,2.19,10.75,5.93,1.03,11.11,3.69,20.81,7.06,28.68,12.62-20.05,23.6-44.36,25.72-44.56,2.25-.21,5.56,5.66,5.89,9.28.2,2.12-13.13,25.51-26.57,44.89,5.03,8.1,10.72,12.48,14.97,12.09,7.86-.73,18.85-28.94,20.91-33.91,1.74-4.32,9.9,2.23,8.58,5.63Z"/>
+      </svg>
+    </a>
+    <div class="site-header-nav">
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="https://0xnorin.app/midnight-royale/">midnight royale</a>
+        <a href="https://play.0xnorin.app/highscores" aria-current="page">high scores</a>
+        <a href="https://0xnorin.app/docs/">docs</a>
+        <a href="https://0xnorin.app/blog/">blog</a>
+      </nav>
+      <div class="demo-controls">
+        <button type="button" id="sfx" aria-pressed="false" aria-label="Sound effects" title="Toggle sound effects">
+          <span class="meters" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span>sound <span data-state>off</span></span>
+        </button>
+        <button type="button" id="motion" aria-label="Pause animations" title="Pause animations">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+            <path class="pause" d="M2 1h3.5v12H2zM8.5 1H12v12H8.5z"/>
+            <path class="play" d="M3 1v12l10-6z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="xmenu" data-xmenu>
+        <button
+          type="button"
+          class="xmenu-trigger"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="xmenu-pop"
+          aria-label="Open X menu"
+        >
+          <svg class="x-logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" fill="currentColor"/>
+          </svg>
+        </button>
+        <div class="xmenu-pop" id="xmenu-pop" role="menu" hidden>
+          <a class="xmenu-item" role="menuitem" href="https://x.com/intent/post?url=https%3A%2F%2Fplay.0xnorin.app%2Fhighscores&amp;text=Midnight+Royale+%E2%80%94+Hall+of+Fame+%7C+0xNorin" target="_blank" rel="noopener noreferrer">share on X</a>
+          <a class="xmenu-item" role="menuitem" href="https://x.com/cnorin" target="_blank" rel="noopener noreferrer">follow @cnorin</a>
+        </div>
+      </div>
+      <button
+        class="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-nav"
+        aria-label="Open menu"
+      >
+        <span class="nav-toggle-bar"></span>
+        <span class="nav-toggle-bar"></span>
+        <span class="nav-toggle-bar"></span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="hero">
+  <canvas id="bay" aria-hidden="true"></canvas>
+  <div class="marquee">
+    <svg viewBox="0 0 24 16" class="crown" shape-rendering="crispEdges" aria-hidden="true">
+      <use href="#crown" fill="#8c3c51" y="1"/>
+      <use href="#crown" fill="#ffcc5a"/>
+      <path fill="#fff5b1" d="M1 3h2v2H1zm10-2h2v2h-2zm10 2h2v2h-2zM3 10h18v1H3zm0 3h18v1H3z"/>
+      <path fill="#b73771" d="M11 6h2v3h-2zm-6 2h2v1H5zm12 0h2v1h-2z"/>
+    </svg>
+    <div class="brand"><span aria-hidden="true">♦</span>Midnight Royale<span aria-hidden="true">♦</span></div>
+    <h1>
+      <span class="sr">Hall of Fame</span>
+      <svg viewBox="-1 -1 115 17" aria-hidden="true">
+        <defs>
+          <linearGradient id="chrome" x2="0" y2="1">
+            <stop stop-color="#fff"/><stop offset=".25" stop-color="#8efaff"/>
+            <stop offset=".49" stop-color="#6396ff"/><stop offset=".5" stop-color="#7740bd"/>
+            <stop offset=".56" stop-color="#c533bd"/><stop offset=".89" stop-color="#ff74c8"/>
+            <stop offset="1" stop-color="#ffe2fa"/>
+          </linearGradient>
+          <path id="title" fill-rule="evenodd" d="
+            M0 0h3v5h3V0h3v13H6V8H3v5H0z
+            M11 13V2l2-2h5l2 2v11h-3V9h-3v4zm3-10v3h3V3z
+            M22 0h3v10h5v3h-8z M32 0h3v10h5v3h-8z
+            M46 2l2-2h5l2 2v9l-2 2h-5l-2-2zm3 1v7h3V3z
+            M57 0h8v3h-5v2h4v3h-4v5h-3z
+            M71 0h8v3h-5v2h4v3h-4v5h-3z
+            M81 13V2l2-2h5l2 2v11h-3V9h-3v4zm3-10v3h3V3z
+            M92 13V0h3l2.5 4L100 0h3v13h-3V5l-2.5 4L95 5v8z
+            M105 0h8v3h-5v2h4v3h-4v2h5v3h-8z"/>
+        </defs>
+        <g stroke-linejoin="bevel">
+          <use href="#title" y="1" stroke="#120831" stroke-width="2"/>
+          <use href="#title" stroke="#120831" stroke-width="1.7"/>
+          <use href="#title" y="1.3" fill="#652271" stroke="#ab338c" stroke-width=".21"/>
+          <use href="#title" y=".7" fill="#361c73"/>
+          <use href="#title" fill="url(#chrome)" stroke="#fae3ff" stroke-width=".16"/>
+        </g>
+      </svg>
+      <i class="shine a"></i><i class="shine b"></i>
+    </h1>
+  </div>
+</div>
+<div class="ticker" aria-hidden="true">
+  <div class="track"><div>
+    <b>♦</b> Midnight Royale <b>♠</b> <span>ssh play.0xnorin.app</span> <b>♥</b> High Scores
+    <b>♣</b> <em>Grand Riviera Hotel</em> <b>♦</b> <span>Azure Palms Resort</span>
+    <b>♠</b> Starlight Lodge <b>♥</b> Clear every opponent <b>♣</b> <em>Claim the crown</em>
+  </div></div>
+</div>
+
+<main>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Hotel collections"></div>
+  <section id="cabinet" aria-label="High Scores" tabindex="0">
+    <div id="board">
+      <div class="heading" aria-hidden="true"><span>Rank</span><span>Player</span><span>Royal Score</span></div>
+      <div id="scores" aria-live="polite"><div class="empty">Loading high scores…</div></div>
+    </div>
+    <div class="controls">
+      <div id="max"></div>
+      <span id="status" role="status">Connecting</span>
+      <button id="refresh" aria-label="Refresh high scores" title="Refresh high scores">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h2V1h7v2h2V1h2v6H9V5h2V3H5v2H3v2H1V4h1zm12 10h-2v2H5v-2H3v2H1V9h6v2H5v2h6v-2h2V9h2v3h-1z"/></svg>
+        <span>Refresh</span>
+      </button>
+    </div>
+  </section>
+</main>
+<footer>
+  <button class="command" id="copy" aria-label="Copy SSH command" title="Copy SSH command">
+    <b aria-hidden="true">&gt;_</b> <span>ssh play.0xnorin.app</span>
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h10v2H3v8H1zm4 4h10v10H5zm2 2v6h6V7z"/></svg>
+  </button>
+  <span class="sr" role="status" id="copied"></span>
+  <a href="https://0xnorin.app/midnight-royale/#downloads-title">Desktop</a>
+  <a href="https://0xnorin.app/docs/midnight-royale/start-here/save-codes/">Save Code guide</a>
+  <a href="/api/highscores">JSON API</a>
+</footer>
+
+<template id="vacant">
+  <div class="empty">
+    <svg class="prize" viewBox="0 0 100 54" aria-hidden="true">
+      <defs>
+        <g id="card">
+          <path d="M0 0h23v33H0z" fill="#fff3eb" stroke="#1b0e2f" stroke-width="2"/>
+          <path d="M1 31l20-19v19z" fill="#e7d8f0"/>
+          <path fill="currentColor" d="M2 8V3l1-1h3l1 1v5H6V6H3v2zm1-5v2h3V3z" fill-rule="evenodd"/>
+        </g>
+        <g id="chip">
+          <path d="M0 0h18v4H0z" fill="currentColor" stroke="#1a0d32"/>
+          <path d="M0 0h18v1H0zM2 1h3v2H2zm10 0h3v2h-3z" fill="#fff" opacity=".77"/>
+        </g>
+        <g id="spark"><path d="M-1-4h2v3h3v2H1v3h-2V1h-3v-2h3z" fill="currentColor"/></g>
+      </defs>
+      <path d="M12 49h76v3H12z" fill="#0b0819"/>
+      <g transform="translate(13 18) rotate(-24)" color="#d72a6c">
+        <use href="#card"/><path d="M4 13h2v-2h4v2h3v-2h4v2h2v6h-2v2h-2v2h-2v2h-3v-2H8v-2H6v-2H4z" fill="currentColor"/>
+      </g>
+      <g transform="translate(66 9) rotate(24)" color="#27194b">
+        <use href="#card"/><use href="#spade" x="5" y="10" fill="currentColor"/>
+      </g>
+      <g shape-rendering="crispEdges">
+        <path d="M38 10H26v10h2v5h4v3h10m20-18h12v10h-2v5h-4v3H58" stroke="#ed922d" stroke-width="4" fill="none"/>
+        <path d="M36 10H25v9m39-9h11v9" stroke="#fff68a" stroke-width="2" fill="none"/>
+        <path d="M33 7h34v14h-2v5h-4v4h-5v3h-2v6h5v3H41v-3h5v-6h-2v-3h-5v-4h-4v-5h-2z" fill="#b45634" stroke="#351430" stroke-width="2"/>
+        <path d="M33 7h31v14h-2v5h-4v3h-5v2h-8v-2h-5v-3h-4v-5h-3zM46 32h6v7h-6zM41 39h17v2H41z" fill="#ffb32e"/>
+        <path fill="#ffdf55" d="M36 10h23v10h-2v5H42v-3h-4v-4h-2z"/>
+        <path fill="#fffca7" d="M37 10h4v9h-4zm3 9h2v3h-2zm7 14h2v5h-2z"/>
+        <path fill="#fc973f" d="M30 5h40v5H30z"/>
+        <path fill="#fff797" d="M30 4h40v3H30z"/>
+        <use href="#spade" x="43" y="12" fill="#813841"/>
+        <path d="M38 42h24v7h3v3H35v-3h3z" fill="#352349" stroke="#120a22"/>
+        <path d="M39 42h22v2H39zm-4 7h30v2H35z" fill="#99546a"/>
+        <path d="M44 44h12v5H44z" fill="#ffca57"/>
+        <g color="var(--pink)"><use href="#chip" x="12" y="39"/><use href="#chip" x="12" y="43"/><use href="#chip" x="12" y="47"/></g>
+        <g color="var(--signal)"><use href="#chip" x="71" y="43"/><use href="#chip" x="71" y="47"/></g>
+        <use href="#spark" x="9" y="10" color="var(--signal)"/>
+        <use href="#spark" x="91" y="28" color="var(--pink)"/>
+        <use href="#spark" x="86" y="7" color="#ffe08e"/>
+        <path fill="#fb93f1" d="M16 2h2v2h-2zM4 29h2v2H4zm74-27h2v2h-2z"/>
+      </g>
+    </svg>
+    <h2>Be the first champion</h2>
+    <p>Beat all <strong></strong> opponents and set <b>High scores</b> to <b>Public</b> under Profile → Manage.</p>
+    <a href="https://0xnorin.app/docs/midnight-royale/start-here/save-codes/">How to join the Hall of Fame →</a>
+  </div>
+</template>
+
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const root = document.documentElement;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const motion = byId('motion');
+  const track = document.querySelector('.track');
+  track.append(track.firstElementChild.cloneNode(true));
+
+  // Draw the skyline once, then animate only its lights and the waterline.
+  const bay = byId('bay');
+  const ctx = bay.getContext('2d', { alpha: false });
+  const scene = document.createElement('canvas');
+  const pen = scene.getContext('2d');
+  const height = 150, shore = 119;
+  let width, lights, stars, accent, hotel = 0;
+  let running = !reduced.matches, timer, phase = 0;
+  let aim = 0, drift = 0;
+  let burstAt = -2;
+
+  function buildScene() {
+    width = Math.round(height * bay.clientWidth / bay.clientHeight);
+    scene.width = bay.width = width;
+    scene.height = bay.height = height;
+    const compact = bay.clientWidth <= 700;
+    accent = getComputedStyle(root).getPropertyValue('--accent').trim();
+    lights = [];
+    stars = [];
+    let seed = 2047;
+    function random() {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    }
+    const pick = colors => colors[Math.floor(random() * colors.length)];
+    function box(x, y, w, h, color) {
+      pen.fillStyle = color;
+      pen.fillRect(Math.round(x), Math.round(y), w, h);
+    }
+    function glow(x, y, radius, color) {
+      const aura = pen.createRadialGradient(x, y, 0, x, y, radius);
+      aura.addColorStop(0, color);
+      aura.addColorStop(1, 'transparent');
+      box(x-radius, y-radius, radius*2, radius*2, aura);
+    }
+    const sky = pen.createLinearGradient(0, 0, 0, shore);
+    ['#090823','#1b1460','#632181','#cc3787','#ff875e'].forEach((c,i) => sky.addColorStop(i/4,c));
+    box(0,0,width,shore,sky);
+    glow(width*.23, 92, 102, '#ed299b99');
+    glow(width*.81, 74, 87, '#e453a6aa');
+    for (let i=0; i<width*.44; i++) {
+      const x = Math.floor(random()*width), y = Math.floor(random()*74);
+      box(x,y,1,1,pick(['#98a5ff','#ae62fc','#ffffff','#5e6ed4']));
+      if (i%12 === 0) stars.push([x,y]);
+    }
+    // Slatted disc above the mountains.
+    const sun = Math.round(width*(compact ? .83 : .79));
+    const cy = compact ? 43 : 65, radius = compact ? 17 : 28;
+    glow(sun, cy, 70, '#ff8988');
+    for (let i=-radius; i<radius; i++) {
+      if (i>0 && i%5 === 0 || i>10 && i%5 === 1) continue;
+      const half = Math.round(Math.sqrt(radius*radius-i*i));
+      box(sun-half, cy+i, half*2, 1, i<-10 ? '#fff5a9' : i<0 ? '#ffce79' : i<10 ? '#ff926a' : '#ff5990');
+    }
+    for (let i=0; i<width*.18; i++) {
+      const x = random()*width, y = 45+random()*55;
+      const len = Math.floor(random()*34)+4;
+      box(x,y,len,1,'#f764cd55');
+      box(x+5,y-1,Math.ceil(len/2),1,'#fd90bf44');
+    }
+    for (let layer=0; layer<3; layer++) {
+      let ridge = 0;
+      for (let x=0; x<width; x++) {
+        ridge = ridge*.94+random()*2-1;
+        const y = Math.floor(89+layer*8+ridge+Math.sin(x*.059+layer*4)*5+Math.cos(x*.13)*2);
+        box(x,y,1,shore-y,['#73327e','#47246b','#27185c'][layer]);
+        if (layer===0) box(x,y,1,1,'#ff79c399');
+      }
+    }
+    // Distant promenade and stepped neon hotels. The selected resort changes
+    // both the roofline and the colours reflected in the bay.
+    const neon = ['#ff64bd','#75e7ff','#ffd585',accent,'#b381ff'];
+    function tower(x, h, w, bright) {
+      const y=shore-h, trim=bright ? accent : pick(neon);
+      const wall = pick(['#161140','#251448','#1c103b','#0f0c30']);
+      if (bright) {
+        glow(x+w/2,y,25,trim+'66');
+        const steps = [3,1,2][hotel] || 2;
+        for (let j=1;j<=steps;j++) {
+          box(x+j*2,y-j*4,w-j*4,5,wall);
+          box(x+j*2,y-j*4,w-j*4,1,trim);
+        }
+        box(x+w/2,y-steps*4-7,1,7,trim);
+        box(x+w/2,y-steps*4-8,1,2,'white');
+      }
+      box(x,y,w,h,wall);
+      box(x,y,w,1,trim);
+      box(x,y+1,2,h-1,'#5a2670');
+      if (bright) {
+        box(x+w-2,y+1,1,h-1,trim);
+        box(x+1,y,1,h,trim);
+        box(x,y+3,w,1,'#ff5bba');
+      }
+      for (let yy=y+5; yy<shore-1; yy+=4) {
+        for (let xx=x+3;xx<x+w-2;xx+=3) {
+          const color = random()<.42 ? '#432462' : pick(neon);
+          box(xx,yy,hotel===1 && bright ? 2 : 1,2,color);
+          if (random()<.08) lights.push([xx,yy]);
+        }
+      }
+    }
+    for (let x=0;x<width;x+=6) tower(x,5+Math.floor(random()*15),7,false);
+    for (const side of [0,1]) {
+      const edge = compact ? 37 : 88;
+      for(let x=0;x<width*.31;x+=11) {
+        const h = Math.floor(9+random()*15+Math.max(0,1-x/(width*.29))*edge*.38);
+        tower(side ? width-x-12 : x, h, 13, false);
+      }
+      const center = Math.floor(width*(compact ? .14 : .127));
+      const x = side ? width-center : center;
+      tower(x-23,edge*.5|0,15,false);
+      tower(x-10,Math.floor(edge*.76)+side*3,20,true);
+      tower(x+8,Math.floor(edge*.43),13,false);
+    }
+    for(let x=0;x<width;x+=2) {
+      box(x,shore-1,2,1,pick(neon));
+      if (random()<.12) glow(x,shore-1,6,'#ffba8088');
+    }
+    // Mirror the shoreline, broken into individual ripples.
+    for(let y=shore;y<height;y++) {
+      const d=y-shore;
+      pen.drawImage(scene,0,shore-1-d,width,1,0,y,width,1);
+      box(0,y,width,1,'rgba(17,10,62,'+(.48+d*.014)+')');
+      for (let j=0;j<width/15;j++) {
+        const x=random()*width;
+        box(x,y,1+Math.floor(random()*9),1,pick(['#341165','#512382','#181045','#0f0c36']));
+      }
+      box(sun+(random()-.7)*30,y,Math.floor(random()*19),1,'#ff9e8d99');
+    }
+    // Foreground palms in stepped silhouettes.
+    function palm(base, size, side) {
+      const ink='#080720';
+      const x0=base+side*size*.22, y0=height-size;
+      for(let i=0;i<size;i++) {
+        const x=base+side*size*.22*(1-i/size)**2;
+        box(x,y0+i,Math.ceil(3+i*.052),1,ink);
+        if(i%6===0) box(x+side*3,y0+i,2,1,'#3d194c');
+      }
+      for (const [vx,vy,bow] of [[-.59,.14,.3],[-.46,-.12,.18],[-.25,-.22,.12],[.22,-.15,.14],[.56,-.05,.2],[.64,.17,.21],[.43,.36,.26],[.19,.42,.15],[-.17,.36,.18]]) {
+        for(let i=0;i<=40;i++) {
+          const u=i/40, x=x0+side*size*vx*u, y=y0+size*(vy*u-bow*4*u*(1-u));
+          const len=(1-u)*size*.105+1;
+          box(x,y,3,2,ink);
+          if (i%3===0) {
+            for (let j=0;j<len;j++) box(x+side*vx*j,y+j,2,2,ink);
+          }
+        }
+      }
+    }
+    for (const side of [1,-1]) {
+      const edge = side===1 ? 0 : width;
+      palm(edge+side*4,compact ? 79 : 111,side);
+      palm(edge+side*(compact ? 9 : 26),compact ? 36 : 55,side);
+    }
+    paint();
+  }
+
+  function paint() {
+    ctx.drawImage(scene,0,0);
+    for (let i=0;i<stars.length;i++) {
+      const [x,y]=stars[i];
+      const intensity=Math.sin(phase*2+i*76);
+      if (intensity<.45) continue;
+      ctx.fillStyle=intensity>.95 ? '#fff' : '#a592ef';
+      ctx.fillRect(x-1,y,3,1);
+      ctx.fillRect(x,y-1,1,3);
+    }
+    for (let i=0;i<lights.length;i++) {
+      if (Math.sin(phase+i*17)>.86) {
+        ctx.fillStyle='#fff4ca';
+        ctx.fillRect(...lights[i],1,2);
+      }
+    }
+    for (let y=shore+1;y<height;y+=2) {
+      const dx=Math.round(2*Math.sin(y*4+phase*3)+drift*(y-shore)*.18);
+      ctx.drawImage(scene,0,y,width,1,dx,y,width,1);
+    }
+    // A short pair of fireworks on a hotel change.
+    const age = phase-burstAt;
+    if (age<1.3) {
+      for (let side=0;side<2;side++) {
+        const t=age-side*.18;
+        if (t<0 || t>1) continue;
+        const radius=28*Math.sqrt(t);
+        ctx.globalAlpha=1-t*t;
+        for (let i=0;i<32;i++) {
+          const a=i*Math.PI/16, r=radius*(i%2 ? 1 : .65);
+          const x=width*(side ? .72 : .23)+Math.cos(a)*r;
+          const y=26+Math.sin(a)*r+15*t*t;
+          ctx.fillStyle=i%3 ? accent : '#fff';
+          ctx.fillRect(Math.round(x),Math.round(y),2,2);
+        }
+      }
+      ctx.globalAlpha=1;
+    }
+    // A shooting star periodically crosses the sky.
+    const t=(phase%9)-1;
+    if (t>=0 && t<1.4) {
+      for (let i=0;i<25;i++) {
+        ctx.globalAlpha=(1-i/25)*Math.min(1,(1.4-t)*3);
+        ctx.fillStyle='#c2faff';
+        ctx.fillRect(Math.floor(width*.65+t*97-i),Math.floor(t*34-i*.35),2,1);
+      }
+      ctx.globalAlpha=1;
+    }
+  }
+  function animate() {
+    clearInterval(timer);
+    root.classList.toggle('still', !running);
+    root.classList.toggle('animate', running);
+    motion.title = running ? 'Pause animations' : 'Play animations';
+    motion.setAttribute('aria-label',motion.title);
+    if (running && !document.hidden) {
+      timer=setInterval(() => {
+        phase+=.06;
+        drift+=(aim-drift)*.18;
+        paint();
+      },60);
+    }
+  }
+  bay.parentElement.addEventListener('pointermove', e => {
+    if (running) aim=e.clientX/bay.clientWidth*2-1;
+  });
+  bay.parentElement.addEventListener('pointerleave', () => { aim=0; });
+  motion.onclick=() => { running=!running; animate(); };
+  reduced.addEventListener('change', () => { running=!reduced.matches; animate(); });
+  new ResizeObserver(buildScene).observe(bay);
+  animate();
+
+  const sfx = byId('sfx');
+  const sfxState = sfx.querySelector('[data-state]');
+  let audio;
+  function chime(note) {
+    if (!audio || audio.state !== 'running') return;
+    [0,7,12].forEach((step,i) => {
+      const at=audio.currentTime+i*.052;
+      const tone=audio.createOscillator(), volume=audio.createGain();
+      tone.type=i===0 ? 'triangle' : 'square';
+      tone.frequency.value=note*2**(step/12);
+      volume.gain.setValueAtTime(0,at);
+      volume.gain.linearRampToValueAtTime(i ? .025 : .09,at+.006);
+      volume.gain.exponentialRampToValueAtTime(.0001,at+.17);
+      tone.connect(volume).connect(audio.destination);
+      tone.start(at);
+      tone.stop(at+.18);
+    });
+  }
+  sfx.onclick=async () => {
+    sfx.disabled=true;
+    try {
+      if (audio) {
+        await audio.close();
+        audio=null;
+      } else {
+        audio=new (window.AudioContext || window.webkitAudioContext)();
+        await audio.resume();
+        chime(440);
+      }
+      sfx.setAttribute('aria-pressed',String(!!audio));
+      if (sfxState) sfxState.textContent=audio ? 'on' : 'off';
+      sfx.disabled=false;
+    } catch {
+      if (sfxState) sfxState.textContent='n/a';
+      sfx.setAttribute('aria-label','Sound unavailable');
+    }
+  };
+
+  // Unified X dropdown & mobile primary nav toggle (matches 0xnorin.app).
+  const xRoot = document.querySelector('[data-xmenu]');
+  if (xRoot) {
+    const xTrigger = xRoot.querySelector('.xmenu-trigger');
+    const xPop = xRoot.querySelector('.xmenu-pop');
+    const xItems = Array.from(xRoot.querySelectorAll('.xmenu-item'));
+    const setXOpen = open => {
+      xPop.hidden = !open;
+      xTrigger.setAttribute('aria-expanded', String(open));
+    };
+    xTrigger.addEventListener('click', () => setXOpen(xPop.hidden));
+    xTrigger.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' && xItems.length) {
+        e.preventDefault();
+        setXOpen(true);
+        xItems[0].focus();
+      }
+    });
+    document.addEventListener('click', e => {
+      if (!xRoot.contains(e.target)) setXOpen(false);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !xPop.hidden) {
+        setXOpen(false);
+        xTrigger.focus();
+      }
+    });
+    xItems.forEach((item, i) => {
+      item.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const next = e.key === 'ArrowDown' ? (i + 1) % xItems.length : (i - 1 + xItems.length) % xItems.length;
+          xItems[next].focus();
+        } else if (e.key === 'Tab') {
+          setXOpen(false);
+        }
+      });
+    });
+  }
+  const navToggle = document.querySelector('.nav-toggle');
+  const siteNav = byId('site-nav');
+  if (navToggle && siteNav) {
+    const setNavOpen = open => {
+      siteNav.classList.toggle('is-open', open);
+      navToggle.setAttribute('aria-expanded', String(open));
+      navToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    };
+    navToggle.addEventListener('click', () => setNavOpen(!siteNav.classList.contains('is-open')));
+    siteNav.querySelectorAll('a').forEach(link => link.addEventListener('click', () => setNavOpen(false)));
+    document.addEventListener('click', e => {
+      if (!navToggle.contains(e.target) && !siteNav.contains(e.target)) setNavOpen(false);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && siteNav.classList.contains('is-open')) {
+        setNavOpen(false);
+        navToggle.focus();
+      }
+    });
+  }
+
+  const hotels = ['grand-riviera-hotel','azure-palms-resort','starlight-lodge'];
+  const colors = ['var(--gold)','var(--signal)','var(--green)'];
+  const tabs = byId('tabs'), scores = byId('scores'), cabinet = byId('cabinet');
+  const status = byId('status'), refresh = byId('refresh'), maximum = byId('max');
+  const number = new Intl.NumberFormat('en-US');
+  let collections = [], activeID = hotels[0], lastResult;
+  function element(tag, cls, text) {
+    const el=document.createElement(tag);
+    el.className=cls;
+    if (text !== undefined) el.textContent=text;
+    return el;
+  }
+  function symbol(name, viewBox) {
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const use=document.createElementNS(svg.namespaceURI,'use');
+    svg.setAttribute('viewBox',viewBox);
+    svg.setAttribute('fill','currentColor');
+    svg.setAttribute('aria-hidden','true');
+    use.setAttribute('href','#'+name);
+    svg.append(use);
+    return svg;
+  }
+
+  function showBoard(col) {
+    maximum.replaceChildren('Perfect score ',element('span','',number.format(col.max_score)));
+    if (!col.entries.length) {
+      const empty=byId('vacant').content.cloneNode(true);
+      empty.querySelector('strong').textContent=col.roster_size;
+      scores.replaceChildren(empty);
+      return;
+    }
+    const list=element('div','list');
+    list.setAttribute('role','list');
+    list.setAttribute('aria-label',col.name+' high scores');
+    for (const entry of col.entries) {
+      const row=element('div','row');
+      row.setAttribute('role','listitem');
+      const rank=element('span','rank',String(entry.rank).padStart(2,'0'));
+      rank.prepend(element('span','sr','Rank '));
+      if (entry.rank<=3) {
+        row.style.setProperty('--medal',['var(--gold)','#d3cbe7','#d99b6c'][entry.rank-1]);
+        rank.append(symbol('crown','0 0 24 16'));
+      }
+      const name=element('div','player');
+      name.append(element('bdi','',entry.nickname || 'PLAYER'));
+      if (entry.rank===1) name.append(element('small','','Grand Champion'));
+      const pct=col.max_score>0 ? 100*entry.total/col.max_score : 0;
+      const meter=element('div','meter');
+      meter.style.setProperty('--pct',Math.min(100,pct)+'%');
+      meter.append(element('i',''),element('span','',Math.floor(pct)+'%'));
+      const points=element('span','points',number.format(entry.total));
+      points.prepend(element('span','sr','Royal score '));
+      row.append(rank,name,meter,points);
+      list.append(row);
+    }
+    scores.replaceChildren(list);
+  }
+
+  function select(index, focus=false) {
+    const col=collections[index];
+    if (!col) return;
+    if (focus && activeID!==col.id) chime([330,392,494][index] || 440);
+    activeID=col.id;
+    const nextHotel=Math.max(0,hotels.indexOf(activeID));
+    if (hotel!==nextHotel) {
+      hotel=nextHotel;
+      if (focus && running) burstAt=phase;
+      root.style.setProperty('--accent',colors[hotel]);
+      buildScene();
+    }
+    Array.from(tabs.children).forEach((tab,i) => {
+      tab.setAttribute('aria-selected',String(i===index));
+      tab.tabIndex=i===index ? 0 : -1;
+    });
+    cabinet.setAttribute('role','tabpanel');
+    cabinet.setAttribute('aria-labelledby',tabs.children[index].id);
+    if (focus) tabs.children[index].focus({preventScroll:true});
+    showBoard(col);
+  }
+
+  function update(next) {
+    // A periodic refresh must not steal keyboard focus or re-announce unchanged scores.
+    const snapshot=JSON.stringify(next);
+    if (lastResult===snapshot) return;
+    lastResult=snapshot;
+    const focused=tabs.contains(document.activeElement);
+    collections=next;
+    tabs.replaceChildren();
+    tabs.hidden=!next.length;
+    if (!next.length) {
+      cabinet.removeAttribute('aria-labelledby');
+      cabinet.removeAttribute('role');
+      maximum.replaceChildren();
+      scores.replaceChildren(element('div','empty','No collections online yet.'));
+      return;
+    }
+    next.forEach((col,i) => {
+      const tab=element('button','tab');
+      tab.id='hotel-'+i;
+      tab.setAttribute('role','tab');
+      tab.setAttribute('aria-controls','cabinet');
+      tab.setAttribute('aria-keyshortcuts',(i+1)+' F'+(i+1));
+      const icon=hotels.indexOf(col.id);
+      tab.style.setProperty('--hotel',colors[icon] || colors[0]);
+      tab.append(symbol(hotels[icon] || hotels[0],'0 0 32 30'),element('span','',col.name));
+      const key=element('kbd','','F'+(i+1));
+      key.setAttribute('aria-hidden','true');
+      tab.append(key);
+      tab.onclick=() => select(i,true);
+      tabs.append(tab);
+    });
+    select(Math.max(0,next.findIndex(col => col.id===activeID)),focused);
+  }
+
+  window.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !collections.length) return;
+    let index;
+    if (/^F?[123]$/.test(event.key)) index=Number(event.key.slice(-1))-1;
+    else if (tabs.contains(event.target)) {
+      const current=collections.findIndex(c => c.id===activeID), n=collections.length;
+      index={ArrowRight:(current+1)%n,ArrowLeft:(current+n-1)%n,Home:0,End:n-1}[event.key];
+    }
+    if (!collections[index]) return;
+    event.preventDefault();
+    select(index,true);
+  });
+
+  let poll;
+  async function load(manual=false) {
+    if (refresh.disabled) return;
+    clearTimeout(poll);
+    refresh.disabled=true;
+    const abort=new AbortController();
+    const timeout=setTimeout(() => abort.abort(),10000);
+    if (manual) status.textContent='Refreshing…';
+    try {
+      const response=await fetch('/api/highscores',{signal:abort.signal,cache:'no-store',credentials:'omit'});
+      if (!response.ok) throw new Error('Scores unavailable');
+      const data=await response.json();
+      if (!Array.isArray(data.collections) || !data.collections.every(col => Array.isArray(col.entries))) throw new Error('Invalid scores');
+      update(data.collections);
+      status.className='good';
+      const time=new Date(data.generated_at_unix*1000);
+      status.textContent='Updated '+time.toLocaleTimeString('en-GB',{hour12:false});
+      if (manual) chime(523);
+    } catch {
+      status.className='';
+      status.textContent='Update failed';
+      // Never keep displaying old player names when their visibility is unknown.
+      update([]);
+      scores.replaceChildren(element('div','empty','Scores unavailable. Press refresh to retry.'));
+      lastResult=null;
+    } finally {
+      clearTimeout(timeout);
+      refresh.disabled=false;
+      if (!document.hidden) poll=setTimeout(load,30000);
+    }
+  }
+  refresh.onclick=() => load(true);
+  document.addEventListener('visibilitychange', () => {
+    animate();
+    clearTimeout(poll);
+    if (!document.hidden) load();
+  });
+
+  const copy=byId('copy'), command=copy.querySelector('span');
+  const ssh=command.textContent;
+  let reset;
+  copy.onclick=async () => {
+    try {
+      await navigator.clipboard.writeText(ssh);
+      command.textContent='Command copied!';
+      byId('copied').textContent=command.textContent;
+      chime(392);
+      clearTimeout(reset);
+      reset=setTimeout(() => {
+        command.textContent=ssh;
+        byId('copied').textContent='';
+      },1800);
+    } catch {
+      const selection=window.getSelection();
+      selection.selectAllChildren(command);
+      byId('copied').textContent='Command selected. Copy it manually.';
+    }
+  };
+  load();
+})();
+</script>
+</body>
+</html>

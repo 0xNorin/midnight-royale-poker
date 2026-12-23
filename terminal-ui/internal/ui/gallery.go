@@ -183,7 +183,7 @@ func (m *Model) clampGalleryScroll() {
 		m.GalleryScroll = 0
 		return
 	}
-	m.GalleryScroll = max(0, min(m.GalleryScroll, max(0, len(image.Rows)-m.galleryGeometry().ArtH)))
+	m.GalleryScroll = max(0, min(m.GalleryScroll, max(0, image.Height-m.galleryGeometry().ArtH)))
 }
 
 func (m *Model) gallery(c *Canvas, t Theme) {

@@ -8,7 +8,7 @@ import (
 
 // CollectionID is the stable machine identifier for a collection. It is never
 // derived from a display name or an array position, and it must not change
-// after a collection ships (saves, purchases and entitlement reference it).
+// after a collection ships (saves reference it).
 // Indexes are used only for temporary on-screen navigation.
 type CollectionID string
 
@@ -28,38 +28,22 @@ const DefaultCollectionID = CollectionGrandRivieraHotel
 // collection ID (equal to progress.GrandRivieraHotel for Grand Riviera).
 func progressNamespace(c CollectionID) string { return string(c) }
 
-// ReleaseState is a typed release state, deliberately separate from purchase
-// entitlement. A ComingSoon collection cannot be entered regardless of
-// purchases; ownership of opponents inside a released collection remains a
-// separate concern handled by the existing entitlement system.
-type ReleaseState int
-
-const (
-	ReleaseAvailable ReleaseState = iota
-	ReleaseComingSoon
-)
-
 // Collection is one entry in the collection catalog, the single source of
 // truth for collection selection. Opponent membership is not listed here; it
 // lives on the opponent definition (Character.Collection) so membership is
 // never duplicated across registries.
 type Collection struct {
-	ID    CollectionID
-	Name  string // display name, including "The" where applicable
-	State ReleaseState
-	// AvailableArt / DisabledArt are .ans asset keys (filename without the
-	// .ans suffix) selected by release state. A collection with no separate
-	// disabled asset leaves DisabledArt empty and keeps its available artwork.
-	AvailableArt string
-	DisabledArt  string
+	ID   CollectionID
+	Name string // display name, including "The" where applicable
+	Art  string // artwork key
 }
 
 // Collections returns the collection catalog in display order.
 func Collections() []Collection {
 	return []Collection{
-		{ID: CollectionGrandRivieraHotel, Name: "Grand Riviera Hotel Collection", State: ReleaseAvailable, AvailableArt: "grand-riviera-hotel-collection"},
-		{ID: CollectionAzurePalmsResort, Name: "The Azure Palms Resort Collection", State: ReleaseAvailable, AvailableArt: "azure-palms-resort-collection-available", DisabledArt: "azure-palms-resort-collection-disabled"},
-		{ID: CollectionStarlightLodge, Name: "The Starlight Lodge Collection", State: ReleaseAvailable, AvailableArt: "starlight-lodge-collection-available", DisabledArt: "starlight-lodge-collection-disabled"},
+		{ID: CollectionGrandRivieraHotel, Name: "Grand Riviera Hotel Collection", Art: "grand-riviera-hotel-collection"},
+		{ID: CollectionAzurePalmsResort, Name: "The Azure Palms Resort Collection", Art: "azure-palms-resort-collection-available"},
+		{ID: CollectionStarlightLodge, Name: "The Starlight Lodge Collection", Art: "starlight-lodge-collection-available"},
 	}
 }
 
@@ -82,16 +66,6 @@ func collectionAccent(id CollectionID) string {
 	}
 }
 
-// ArtworkKey returns the .ans asset key for the collection's current release
-// state: the disabled artwork when coming soon, otherwise the available
-// artwork.
-func (c Collection) ArtworkKey() string {
-	if c.State == ReleaseComingSoon && c.DisabledArt != "" {
-		return c.DisabledArt
-	}
-	return c.AvailableArt
-}
-
 // PlaqueTitle returns the two-line title shown on the collection nameplate:
 // the hotel name (the display name without its trailing " Collection") and the
 // literal "Collection" subtitle. The split is intentional, never a word-wrap
@@ -99,9 +73,6 @@ func (c Collection) ArtworkKey() string {
 func (c Collection) PlaqueTitle() (string, string) {
 	return strings.TrimSuffix(c.Name, " Collection"), "Collection"
 }
-
-// isAvailable reports whether the collection may be entered.
-func (c Collection) isAvailable() bool { return c.State == ReleaseAvailable }
 
 // collectionIndex returns the catalog index of the selected collection.
 func (m *Model) collectionIndex() int {
@@ -128,22 +99,68 @@ func (m *Model) selectCollection(delta int) {
 	if cols[i].ID != m.SelectedCollection {
 		m.SelectedCollection = cols[i].ID
 		m.Selected = 0
+		m.clearRunBinding()
 	}
 }
 
+// cycleCollectionFocus moves keyboard focus across the collection screen's
+// secondary controls: artwork/Open (default) -> High Scores -> Profile (when
+// available), wrapping cleanly in either direction.
+func (m *Model) cycleCollectionFocus(delta int) {
+	cur := 0
+	if m.CollectionHighScoresFocus {
+		cur = 1
+	} else if m.Profile != nil && m.CollectionProfileFocus {
+		cur = 2
+	}
+	stops := 2
+	if m.Profile != nil {
+		stops = 3
+	}
+	next := (cur + delta + stops) % stops
+	m.CollectionHighScoresFocus = next == 1
+	m.CollectionProfileFocus = next == 2 && m.Profile != nil
+}
+
 // collectionKey handles keyboard input on the collection-selection screen.
-// Enter opens an available collection and is a no-op on coming-soon entries;
-// Esc returns to the title screen.
+// Enter opens the collection; H opens public Top 10 High Scores; Esc returns
+// to the title screen.
 func (m *Model) collectionKey(k string) {
 	switch k {
+	case "h", "H":
+		m.openHighScores()
+	case "p", "P":
+		if m.Profile != nil {
+			m.openProfile()
+		}
+	case "tab":
+		m.cycleCollectionFocus(+1)
+	case "shift+tab":
+		m.cycleCollectionFocus(-1)
 	case "left":
+		m.profileBanner = ""
 		m.selectCollection(-1)
 	case "right":
+		m.profileBanner = ""
 		m.selectCollection(+1)
-	case "enter":
-		if m.collection().isAvailable() {
-			m.goScreen("select")
+	case "space":
+		if m.CollectionHighScoresFocus {
+			m.openHighScores()
+			return
 		}
+		if m.Profile != nil && m.CollectionProfileFocus {
+			m.openProfile()
+		}
+	case "enter":
+		if m.CollectionHighScoresFocus {
+			m.openHighScores()
+			return
+		}
+		if m.Profile != nil && m.CollectionProfileFocus {
+			m.openProfile()
+			return
+		}
+		m.goScreen("select")
 	case "esc":
 		m.goScreen("opening")
 	}

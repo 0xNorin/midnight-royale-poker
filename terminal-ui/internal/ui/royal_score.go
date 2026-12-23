@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"midnight-royale/internal/run"
 )
@@ -47,6 +46,7 @@ func (m *Model) countLostStage() {
 // (advance/retreat/retry) that must preserve accumulated deductions.
 func (m *Model) beginRun() {
 	m.resetRunScore()
+	m.bindNewRun()
 }
 
 // recordRunScore persists a completed run's Royal Score as the character's
@@ -75,17 +75,18 @@ func (m *Model) recordRunScore() {
 // collectionComplete reports whether every character in the selected
 // collection has a recorded best score.
 func (m *Model) collectionComplete() bool {
-	roster := m.roster()
-	if len(roster) == 0 {
-		return false
-	}
+	found := false
 	ns := progressNamespace(m.SelectedCollection)
-	for _, ch := range roster {
-		if _, ok := m.Save.Best(ns, ch.ID); !ok {
+	for i := range m.Characters {
+		if m.Characters[i].Collection != m.SelectedCollection {
+			continue
+		}
+		found = true
+		if _, ok := m.Save.Best(ns, m.Characters[i].ID); !ok {
 			return false
 		}
 	}
-	return true
+	return found
 }
 
 // collectionScore returns the sum of recorded bests for the selected
@@ -211,12 +212,15 @@ func (m *Model) victoryModal(c *Canvas, t Theme) {
 		rows = append(rows, "")
 		rows = append(rows, paint("Congratulations! You completed the "+m.collectionCompletionBase()+" collection.", t.Good, t.Panel, true))
 	}
+	if m.HasPendingMilestoneSave() {
+		rows = append(rows, "")
+		rows = append(rows, paint("Not saved · Retry before starting another run.", t.Bad, t.Panel, true))
+	}
 
-	items := victoryItems()
+	items := m.victoryItems()
 	h := 2 + 1 + len(rows) + 1 + len(items) + 1
 	x, y := (m.W-w)/2, (m.H-h)/2
-	panel := lipgloss.NewStyle().Border(t.Border).BorderForeground(lipgloss.Color(t.Accent)).Background(lipgloss.Color(t.Panel)).Width(w).Height(h).Render("")
-	c.put(x, y, panel)
+	c.box(x, y, w, h, t)
 	c.Hits = nil
 	contentX := x + 1 + padding
 	ry := y + 2

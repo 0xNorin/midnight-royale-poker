@@ -5,14 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"midnight-royale/internal/audio"
+	"midnight-royale/internal/cell"
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/opponent"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/run"
+	"midnight-royale/internal/sfx"
 )
 
 func (m *Model) initProgress() {
@@ -23,7 +25,7 @@ func (m *Model) initProgress() {
 	path := m.Config.SavePath
 	if path == "" {
 		var err error
-		if m.Config.Dev || m.Config.Demo {
+		if m.devEnabled() || m.Config.Demo {
 			path, err = progress.DevelopmentPath()
 		} else {
 			path, err = progress.DefaultPath()
@@ -40,14 +42,20 @@ func (m *Model) initProgress() {
 		return
 	}
 	m.Save = data
-	m.Config.ReducedMotion = data.Preferences.ReducedMotion
-	m.Config.ASCII = data.Preferences.ASCII
+	m.Config.ReducedMotion = m.Config.ReducedMotion || data.Preferences.ReducedMotion
+	m.Config.ASCII = m.Config.ASCII || data.Preferences.ASCII
 	m.SoundEffects = data.Preferences.SoundOn()
 	if data.Preferences.ScrollStep >= 1 && data.Preferences.ScrollStep <= 5 {
 		m.ScrollStep = data.Preferences.ScrollStep
 	}
+	m.syncCompletedMarkers()
+}
+
+// syncCompletedMarkers rebuilds every character's Completed flag strictly from
+// m.Save without mutating display or audio preferences.
+func (m *Model) syncCompletedMarkers() {
 	for i := range m.Characters {
-		saved := data.Character(progressNamespace(m.Characters[i].Collection), m.Characters[i].ID)
+		saved := m.Save.Character(progressNamespace(m.Characters[i].Collection), m.Characters[i].ID)
 		m.Characters[i].Completed = saved.Completed
 	}
 }
@@ -87,6 +95,8 @@ func (m *Model) startRealMatch() error {
 		profile = opponent.DefaultProfiles()[0]
 	}
 	m.Game = session
+	m.matchGen++
+	m.clearSettledTransition()
 	m.Bot = opponent.New(profile, botRNG)
 	m.Held = [5]bool{true, true, true, true, true}
 	m.Replaced = [5]bool{}
@@ -108,11 +118,12 @@ func (m *Model) startRealMatch() error {
 // abandonRun discards the active in-memory match and resets transient
 // gameplay state so no resumable session remains. It is the single lifecycle
 // boundary for the Quit-to-Main-Menu confirmation's "Yes" path. Long-term
-// progress, ownership, preferences and the current character/collection
+// progress, preferences and the current character/collection
 // selection are deliberately left untouched.
 func (m *Model) abandonRun() {
 	m.cancelOpponent()
 	m.resetRunScore()
+	m.clearRunBinding()
 	m.Game = nil
 	m.Bot = nil
 	m.Stage = run.MinLevel
@@ -147,36 +158,6 @@ func (m *Model) decisionView() opponent.DecisionView {
 		Raises:      s.Raises, Dealer: s.Dealer == game.Opponent,
 		OpponentDrawCount: s.OpponentDrawCount, History: s.History, Legal: s.Legal,
 	}
-}
-
-func (m *Model) applyOpponentDecision(ctx context.Context) error {
-	if m.Game == nil || m.Bot == nil || m.Game.Actor() != game.Opponent {
-		return errors.New("ui: opponent has no current decision")
-	}
-	view := m.decisionView()
-	var err error
-	switch m.Game.Phase() {
-	case game.Drawing:
-		var indexes []int
-		indexes, err = m.Bot.ChooseDraw(ctx, view)
-		if err == nil {
-			err = m.Game.Draw(game.Opponent, indexes, m.Game.Token())
-		}
-	case game.BettingBeforeDraw, game.BettingAfterDraw:
-		var action game.Action
-		var amount int
-		action, amount, err = m.Bot.ChooseBet(ctx, view)
-		if err == nil {
-			err = m.Game.Act(game.Opponent, action, amount, m.Game.Token())
-		}
-	default:
-		err = errors.New("ui: opponent decision requested in non-decision phase")
-	}
-	if err != nil {
-		return err
-	}
-	m.syncEnginePresentation()
-	return nil
 }
 
 func (m *Model) applyHumanAction(action game.Action, amount int) error {
@@ -221,7 +202,7 @@ func (m *Model) beginReplacementReveal(indexes []int) {
 		m.revealPending = false
 		m.revealStep = len(sorted)
 		if len(sorted) > 0 {
-			m.sfx(audio.CardSlide)
+			m.sfx(sfx.CardSlide)
 		}
 	} else {
 		m.revealPending = true
@@ -258,11 +239,7 @@ func (m *Model) syncEnginePresentation() {
 			} else {
 				m.Phase = "loss"
 			}
-			// Count a lost hand exactly once per settled hand: a fold by the
-			// player or a showdown loss. Ties cost nothing.
-			if !result.Tie && result.Winner == game.Opponent {
-				m.countLostHand()
-			}
+			m.settleHandResult(result)
 			if result.Folded {
 				m.enterShowdown(result)
 			} else {
@@ -281,8 +258,8 @@ func (m *Model) syncEnginePresentation() {
 }
 
 // earnArtwork is the only UI seam that turns a proven real-game milestone
-// into local Gallery progress. Demo presentation state, commerce state, and
-// installed assets never call through it.
+// into local Gallery progress. Demo presentation state never
+// calls through it.
 func (m *Model) earnArtwork(image int) {
 	if m.Config.Demo || !m.progressEligible {
 		return
@@ -306,8 +283,16 @@ func (m *Model) resolveLevelEnd() {
 	if m.Game == nil || !m.Game.Result().MatchOver || m.LevelTransition.Kind != 0 || m.Phase == "victory" {
 		return
 	}
-	playerBusted := m.Game.Stacks()[game.Human] == 0
-	tr := run.ResolveBust(m.Stage, playerBusted)
+	key := m.currentHandKey()
+	var tr run.Transition
+	stageAlreadyCharged := false
+	if m.settledTransitionValid && m.settledTransitionKey == key {
+		tr = m.settledTransition
+		stageAlreadyCharged = m.settledStageCharged
+	} else {
+		playerBusted := m.Game.Stacks()[game.Human] == 0
+		tr = run.ResolveBust(m.Stage, playerBusted)
+	}
 	m.LevelTransition = tr
 	switch tr.Kind {
 	case run.Victory:
@@ -327,13 +312,15 @@ func (m *Model) resolveLevelEnd() {
 		// turn-win is the scene-advance stinger (1->2, 2->3, 3->4), not a
 		// poker-hand win sound. It fires once here at the committed progression
 		// transition; a hand win, a re-render or a resize never triggers it.
-		m.sfx(audio.TurnWin)
+		m.sfx(sfx.TurnWin)
 		m.Phase = "match"
 		m.openModal("levelresult")
 	case run.Retreat, run.Retry:
-		m.countLostStage()
+		if !stageAlreadyCharged {
+			m.countLostStage()
+		}
 		if tr.Kind == run.Retreat {
-			m.sfx(audio.Lost)
+			m.sfx(sfx.Lost)
 		}
 		m.Phase = "match"
 		m.openModal("levelresult")
@@ -342,12 +329,19 @@ func (m *Model) resolveLevelEnd() {
 
 // applyLevelTransition commits a level transition and starts the next attempt.
 func (m *Model) applyLevelTransition() {
+	if m.HasPendingMilestoneSave() {
+		return
+	}
 	tr := m.LevelTransition
 	if tr.NextLevel < run.MinLevel || tr.NextLevel > run.MaxLevel {
 		return
 	}
+	if m.run.active && !m.run.tainted {
+		m.run.expectedStage = tr.NextLevel
+	}
 	m.Stage = tr.NextLevel
 	m.LevelTransition = run.Transition{}
+	m.clearSettledTransition()
 	m.Modal = ""
 	m.Scroll = 0
 	if err := m.startRealMatch(); err != nil {
@@ -357,9 +351,16 @@ func (m *Model) applyLevelTransition() {
 
 // playAgain starts a new run at image 1 with the same character.
 func (m *Model) playAgain() {
-	m.beginRun()
+	if m.HasPendingMilestoneSave() {
+		return
+	}
+	if m.guestVictoryHintPending {
+		m.guestVictoryHintPending = false
+		m.guestVictoryHintShown = true
+	}
 	m.Stage = run.MinLevel
 	m.progressEligible = !m.Config.Demo
+	m.beginRun()
 	m.LevelTransition = run.Transition{}
 	m.Modal = ""
 	m.Scroll = 0
@@ -368,7 +369,7 @@ func (m *Model) playAgain() {
 		m.Notice = err.Error()
 		return
 	}
-	m.sfx(audio.NewGameStart)
+	m.sfx(sfx.NewGameStart)
 	m.goScreen("game")
 }
 
@@ -477,7 +478,7 @@ func (m *Model) adjustBetAmount(delta int) {
 	step := m.Game.BetStep()
 	m.BetAmount = min(maxTo, max(minTo, m.BetAmount+delta*step))
 	if m.BetAmount != before {
-		m.sfx(audio.ChipLay)
+		m.sfx(sfx.ChipLay)
 	}
 }
 
@@ -488,7 +489,7 @@ func (m *Model) betAllIn() {
 	if _, maxTo, ok := m.betAmountRange(); ok {
 		if m.BetAmount != maxTo {
 			m.BetAmount = maxTo
-			m.sfx(audio.ChipLay)
+			m.sfx(sfx.ChipLay)
 		}
 	}
 }
@@ -544,14 +545,33 @@ func (m *Model) levelTransitionText() (title, body string) {
 	return "CONTINUE", "Ready for the next hand."
 }
 
-func (m *Model) realGameSummary(t Theme) string {
-	s := m.Game.Snapshot(game.Human)
-	return paint(" You ", t.Text, t.Panel, false) +
-		paint(fmt.Sprintf("%d", s.Stacks[game.Human]), t.Good, t.Panel, true) +
-		paint(" · Pot ", t.Text, t.Panel, false) +
-		paint(fmt.Sprintf("%d", s.Pot), t.Accent, t.Panel, true) +
-		paint(" · "+m.character().Name+" ", t.Text, t.Panel, false) +
-		paint(fmt.Sprintf("%d", s.Stacks[game.Opponent]), t.Bad, t.Panel, true)
+func (m *Model) drawRealGameSummary(c *Canvas, x, y int, t Theme) {
+	if y < 0 || y >= c.H || x < 0 || x >= c.W {
+		return
+	}
+	stacks := m.Game.Stacks()
+	pot := m.Game.Pot()
+	row := c.row(y)
+	textC, goodC, accC, badC, panelC := cell.Hex(t.Text), cell.Hex(t.Good), cell.Hex(t.Accent), cell.Hex(t.Bad), cell.Hex(t.Panel)
+	var numBuf [20]byte
+	writeInt := func(val int, fg cell.Color) {
+		b := strconv.AppendInt(numBuf[:0], int64(val), 10)
+		for _, ch := range b {
+			if x >= len(row) {
+				return
+			}
+			row[x] = cell.Cell{Rune: rune(ch), FG: fg, BG: panelC, Attr: cell.Bold}
+			x++
+		}
+	}
+	x += cell.WritePlain(row[x:], " You ", textC, panelC, 0)
+	writeInt(stacks[game.Human], goodC)
+	x += cell.WritePlain(row[x:], " · Pot ", textC, panelC, 0)
+	writeInt(pot, accC)
+	x += cell.WritePlain(row[x:], " · ", textC, panelC, 0)
+	x += cell.WritePlain(row[x:], m.character().Name, textC, panelC, 0)
+	x += cell.WritePlain(row[x:], " ", textC, panelC, 0)
+	writeInt(stacks[game.Opponent], badC)
 }
 
 func (m *Model) phaseText() string {

@@ -55,10 +55,8 @@ func Characters() []Character {
 	return chars
 }
 
-// ShippedCharacters returns the character roster the build can present.
+// ShippedCharacters returns the character roster.
 func ShippedCharacters() []Character {
-	// 2.1.0 ships the whole catalogue in every edition; the Open edition makes
-	// all of it free, so the full roster is visible and playable.
 	return Characters()
 }
 
@@ -73,23 +71,39 @@ func cycle(list []string, current string) string {
 	}
 	return list[0]
 }
-func (m *Model) character() Character {
-	roster := m.roster()
-	if len(roster) == 0 {
-		return Character{}
+func (m *Model) rosterCount() int {
+	n := 0
+	for i := range m.Characters {
+		if m.Characters[i].Collection == m.SelectedCollection {
+			n++
+		}
 	}
-	return roster[m.selectedIndex()]
+	return n
+}
+
+func (m *Model) character() Character {
+	idx := m.selectedIndex()
+	seen := 0
+	for i := range m.Characters {
+		if m.Characters[i].Collection == m.SelectedCollection {
+			if seen == idx {
+				return m.Characters[i]
+			}
+			seen++
+		}
+	}
+	return Character{}
 }
 
 // accessible reports whether the selected opponent can be played. Every
 // character ships with the game, so the only thing that could stand in the way
 // is a missing one.
-func (m *Model) accessible() bool { return len(m.roster()) > 0 }
+func (m *Model) accessible() bool { return m.rosterCount() > 0 }
 
 // roster returns the opponents belonging to the selected collection, in
 // catalog order. It is the single filtered view used by the opponent selector.
 func (m *Model) roster() []Character {
-	var out []Character
+	out := make([]Character, 0, 12)
 	for _, ch := range m.Characters {
 		if ch.Collection == m.SelectedCollection {
 			out = append(out, ch)
@@ -101,9 +115,13 @@ func (m *Model) roster() []Character {
 // rosterPos returns the position of a character id within the active
 // collection's roster, or 0 when absent.
 func (m *Model) rosterPos(id string) int {
-	for i, ch := range m.roster() {
-		if ch.ID == id {
-			return i
+	pos := 0
+	for i := range m.Characters {
+		if m.Characters[i].Collection == m.SelectedCollection {
+			if m.Characters[i].ID == id {
+				return pos
+			}
+			pos++
 		}
 	}
 	return 0
@@ -122,7 +140,7 @@ func (m *Model) characterByID(id string) (Character, bool) {
 // selectedIndex clamps m.Selected to the active roster so a stale cursor can
 // never render an invalid page or resolve a character outside the collection.
 func (m *Model) selectedIndex() int {
-	n := len(m.roster())
+	n := m.rosterCount()
 	if n == 0 {
 		return 0
 	}
@@ -156,22 +174,6 @@ func (m *Model) characterIndexByID(id string) int {
 	return 0
 }
 
-func (m *Model) reaction() string {
-	switch m.Phase {
-	case "win":
-		return "That was a lucky hand."
-	case "loss":
-		return "I should have kept that ace."
-	case "tie":
-		return "We split the pot."
-	case "opponent":
-		return "Let me think about this one."
-	case "match":
-		return "The table resets."
-	default:
-		return "Your move."
-	}
-}
 func (m *Model) actions() []string {
 	if m.opponentRevealPending {
 		// The hand has settled but the reveal pause is still running: expose no
@@ -267,8 +269,19 @@ func victoryItems() []pauseItem {
 	}
 }
 
+func (m *Model) victoryItems() []pauseItem {
+	if m.HasPendingMilestoneSave() {
+		return []pauseItem{
+			{"retry-save", "Retry save"},
+			{"victory-close", "Close window"},
+			{"discard-save", "Continue as guest"},
+		}
+	}
+	return victoryItems()
+}
+
 func (m *Model) victoryActivateIndex(i int) {
-	items := victoryItems()
+	items := m.victoryItems()
 	if i < 0 || i >= len(items) {
 		return
 	}
@@ -277,24 +290,37 @@ func (m *Model) victoryActivateIndex(i int) {
 
 func (m *Model) victoryActivateID(id string) {
 	switch id {
+	case "retry-save":
+		_ = m.RetryPendingMilestone()
+		if !m.HasPendingMilestoneSave() {
+			m.ModalFocus = 0
+		}
+	case "discard-save":
+		m.DiscardPendingMilestone()
+		m.ModalFocus = 0
 	case "victory-close":
 		m.Modal = "" // close the dialog and leave image 5 visible for inspection
 	case "victory-playagain":
-		m.playAgain()
+		if !m.HasPendingMilestoneSave() {
+			m.playAgain()
+		}
 	case "victory-characters":
-		m.goScreen("select")
+		if !m.HasPendingMilestoneSave() {
+			m.goScreen("select")
+		}
 	}
 }
 
 // selectButtons lists the focusable action buttons on the character-selection
 // screen, in Tab order. The character grid is focus index 0 (not listed here).
 func (m *Model) selectButtons() []pauseItem {
-	items := []pauseItem{
+	return []pauseItem{
 		{"activate", "Continue"},
 		{"gallery", "Gallery"},
+		{"collections", "Collections"},
 		{"title", "Title screen"},
+		{"settings", "Settings"},
 	}
-	return append(items, pauseItem{"settings", "Settings"})
 }
 
 func (m *Model) selectActivateIndex(i int) {
@@ -311,6 +337,8 @@ func (m *Model) selectActivateID(id string) {
 		m.activate()
 	case "gallery":
 		m.goScreen("gallery")
+	case "collections":
+		m.goScreen("collection")
 	case "title":
 		m.enterTitle()
 	case "settings":

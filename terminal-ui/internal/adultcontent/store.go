@@ -1,5 +1,5 @@
 // Package adultcontent persists the independent first-launch adult-content
-// self-declaration. It does not contain buyer, purchase, recovery, network, or
+// self-declaration. It holds no identity and no
 // verified-age state.
 package adultcontent
 

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// One geometry/input path for Help over selection, Shop and gameplay.
+// One geometry/input path for Help over selection and gameplay.
 func (m *Model) helpGeometry() (x, y, w, h int) {
 	w, h = min(82, m.W-4), min(21, m.H-4)
 	return (m.W - w) / 2, (m.H - h) / 2, w, h

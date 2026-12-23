@@ -3,8 +3,10 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"midnight-royale/internal/run"
 )
 
 const (
@@ -12,7 +14,18 @@ const (
 	adultContentTitle    = "ADULT CONTENT — 18+"
 	adultContentCopy     = "Midnight Royale contains stylized pixel-art nudity and adult themes. It does not depict explicit sexual acts. This game is intended for adults aged 18 and over."
 	adultContentContinue = "I am 18 or older — Continue"
+	// adultContentQuietGap distinguishes held/buffered title-screen Enter/Space
+	// repeats from a deliberate keypress on legacy terminals and SSH clients
+	// that do not report key-release events.
+	adultContentQuietGap = 250 * time.Millisecond
 )
+
+func (m *Model) now() time.Time {
+	if m.nowFunc != nil {
+		return m.nowFunc()
+	}
+	return time.Now()
+}
 
 // AdultContentAccess is the narrow seam between the launch UI and the local,
 // independent acceptance record. It deliberately has no buyer or network
@@ -58,10 +71,11 @@ func (m *Model) showAdultContentAfterOpening() {
 		return
 	}
 	m.goScreen(adultContentScreen)
-	// Legacy terminals cannot identify repeats or key releases. Requiring a
-	// release event or navigation before activation ensures buffered/held
-	// Enter and Space events from the title cannot accept this screen.
+	// Legacy terminals and SSH clients often do not emit KeyReleaseMsg. Block
+	// immediate buffered/held Enter or Space repeats from the title screen until
+	// a release event, navigation, or a deliberate quiet pause arrives.
 	m.adultContentInputBlocked = true
+	m.adultContentBlockedAt = m.now()
 }
 
 func (m *Model) acceptAdultContent() {
@@ -113,6 +127,7 @@ func (m *Model) retryAdultContent() {
 	m.adultContentFailure = ""
 	m.AdultContentFocus = 0
 	m.adultContentInputBlocked = true
+	m.adultContentBlockedAt = m.now()
 }
 
 func (m *Model) enterAdultContentTarget() {
@@ -136,6 +151,9 @@ func (m *Model) enterAdultContentTarget() {
 			m.SettingsReturnScreen = "select"
 		}
 		if target == "game" && !m.Config.Demo {
+			if m.Stage == run.MinLevel {
+				m.beginRun()
+			}
 			if err := m.startRealMatch(); err != nil {
 				m.Notice = err.Error()
 			}
@@ -149,6 +167,9 @@ func (m *Model) adultContentKey(key string, repeat bool) {
 		return
 	}
 	if repeat {
+		if m.adultContentInputBlocked {
+			m.adultContentBlockedAt = m.now()
+		}
 		return
 	}
 	switch key {
@@ -160,7 +181,13 @@ func (m *Model) adultContentKey(key string, repeat bool) {
 		m.AdultContentFocus = (m.AdultContentFocus + 1) % 2
 	case "enter", "space":
 		if m.adultContentInputBlocked {
-			return
+			now := m.now()
+			if !m.adultContentBlockedAt.IsZero() && now.Sub(m.adultContentBlockedAt) >= adultContentQuietGap {
+				m.adultContentInputBlocked = false
+			} else {
+				m.adultContentBlockedAt = now
+				return
+			}
 		}
 		if m.AdultContentFocus == 1 {
 			m.QuitRequested = true

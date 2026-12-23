@@ -540,16 +540,6 @@ func (g *Game) CardsUnique() bool {
 	return len(seen) == 52
 }
 
-func (g *Game) forceForTest(human, opponent [5]Card, pot int) {
-	delta := pot - g.pot
-	g.stacks[g.dealer] -= delta
-	g.pot = pot
-	g.hands[Human] = human
-	g.hands[Opponent] = opponent
-	g.phase = Showdown
-	g.settled = false
-}
-
 // ForceBustForFixture moves the game straight to a settled hand result where
 // the given player is busted. Development fixtures only; normal play never
 // calls this and never derives dealing randomness from it.

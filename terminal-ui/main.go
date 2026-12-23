@@ -2,99 +2,68 @@
 package main
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"encoding/json"
+	_ "embed"
 	"flag"
 	"fmt"
-	"github.com/charmbracelet/colorprofile"
-	"io/fs"
-	"midnight-royale/internal/adultcontent"
-	"midnight-royale/internal/appdata"
-	"midnight-royale/internal/audio"
-	"midnight-royale/internal/logging"
-	"midnight-royale/internal/progress"
-	"midnight-royale/internal/simulation"
-	"midnight-royale/internal/ui"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+
+	"midnight-royale/assets"
+	"midnight-royale/assets/sound"
+	"midnight-royale/internal/adultcontent"
+	"midnight-royale/internal/appdata"
+	"midnight-royale/internal/audio"
+	"midnight-royale/internal/buildinfo"
+	"midnight-royale/internal/logging"
+	"midnight-royale/internal/profile"
+	"midnight-royale/internal/profile/remote"
+	"midnight-royale/internal/progress"
+	"midnight-royale/internal/ui"
 )
 
-var version = ui.Version
-
-// diag is the optional client diagnostics logger, opened once the edition
-// namespace is known. It is also used by main()'s panic handler.
+// diag is the optional client diagnostics logger. main()'s panic handler uses it
+// too.
 var diag *logging.Logger
 
-// Real payments remain globally fail-closed. A reviewed release injects a
-// public signing pin, selects a commerce profile, and (for the stablecoin
-// production profile only) explicitly sets productionCommerceApproved=true.
-// The private signing key never enters this client or its build arguments.
-// These string variables are release inputs, set with go build -ldflags -X.
-// The gift-only profile approves no payment capability; the private signing
-// key never enters this client or its build arguments.
+// Set with -ldflags -X. versionOverride replaces the VERSION file's value.
 var (
-	productionCommerceProfile  = ""
-	productionCommerceHost     = ""
-	productionSigningKeyID     = ""
-	productionSigningPublicKey = ""
-	// Release signing identity is separate from content signing so the release
-	// key can be rotated independently. Only the public key is ever compiled
-	// in; the private release key stays in the operator's signing environment.
-	releaseSigningKeyID     = ""
-	releaseSigningPublicKey = ""
-	// releaseSigningPreviousKeyID/PublicKey optionally pin the immediately-prior
-	// release key during a rotation transition. They must be supplied together
-	// (or both omitted) and must differ from the current key.
-	releaseSigningPreviousKeyID     = ""
-	releaseSigningPreviousPublicKey = ""
-	// buildCommit/buildTime identify the exact source revision and build
-	// timestamp (set via -ldflags -X main.buildCommit=... etc).
-	buildCommit = "unknown"
-	buildTime   = "unknown"
-	// versionOverride lets the release pipeline stamp the user-facing version
-	// without editing the edition source (set via -ldflags -X
-	// main.versionOverride=...). Empty means use the edition default.
+	buildCommit     = "unknown"
+	buildTime       = "unknown"
 	versionOverride = ""
-	// testFailStartupBakedIn (set via -ldflags) makes a build deliberately fail
-	// at startup before acknowledgement, to exercise recovery in fault tests.
-	testFailStartupBakedIn = ""
-	// releaseChannel is the release channel this build selects. It is resolved
-	// through resolveReleaseChannel(): empty (the default) falls back to the
-	// build-tag default (stable for production/testnet, experimental for
-	// staging); an explicit value is honoured, but a staging build is pinned to
-	// experimental and fails closed on anything else. A test build may set
-	// -X main.releaseChannel=test so it can never accept a public stable
-	// release, and a public build never accepts test metadata.
-	releaseChannel = ""
-	// releaseBuildIdentity is stamped at release build time with a machine-readable
-	// identity (via -X main.releaseBuildIdentity=MRI1:...). The offline signer reads
-	// it back to verify the binary matches the envelope before signing.
-	releaseBuildIdentity = ""
-	// releaseBuildConfig is stamped at release build time with a machine-readable
-	// production configuration (via -X main.releaseBuildConfig=MRCFG1:...). The
-	// release gate reads it back to verify the commerce host, profile, signing
-	// keys, licence pin and catalogue prices without executing the binary.
-	releaseBuildConfig = ""
 )
 
-// stagingCommerceApproved is a string ldflag (empty = fail-closed), mirroring
-// the production profile-string convention: a staging client may only install
-// staging-signed content (once the content key is pinned) and never issues
-// payments, gifts or recoveries until a later phase approves live stablecoin
-// orders. The staging QA rehearsal build opts in via
-//
-//	-X main.stagingCommerceApproved=true
-//
-// to run exactly one non-money order; the fail-closed empty default is
-// unchanged. (It must be a string: the Go linker's -X only sets string vars,
-//
-//	so a bool here would make -X a no-op or a link error.)
+//go:embed VERSION
+var embeddedVersion string
+
+func main() {
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			fmt.Fprintf(os.Stderr, "panic: %v\n%s\n", r, stack)
+			if diag != nil {
+				diag.Errorf("panic: %v\n%s", r, stack)
+			}
+			os.Exit(2)
+		}
+	}()
+	if e := run(); e != nil {
+		fmt.Fprintln(os.Stderr, "Midnight Royale:", e)
+		if diag != nil {
+			diag.Errorf("%v", e)
+		}
+		os.Exit(1)
+	}
+}
 
 func validate(c ui.Config) error {
 	if !slices.Contains(append(ui.ScreenOrder, "help", "pause"), c.Screen) {
@@ -142,62 +111,44 @@ func run() error {
 	flag.BoolVar(&c.Demo, "fixture-demo", false, "development-only visual fixture mode (not real poker)")
 	flag.Int64Var(&c.DeterministicSeed, "demo-seed", 0, "deterministic real-game seed for tests/VHS only")
 	flag.BoolVar(&c.DisableSave, "no-save", false, "disable local progress writes for tests/demos")
-	flag.StringVar(&c.SavePath, "save-path", "", "development override for local save path")
+	flag.StringVar(&c.SavePath, "save-path", "", "override the local save path")
+	offline := flag.Bool("offline", false, "disable automatic online profile & high score sync")
+	profileURL := flag.String("profile-url", "", "override online profile sync server URL (default https://play.0xnorin.app)")
 	check := flag.Bool("validate-assets", false, "validate embedded art and exit without entering terminal")
-	ver := flag.Bool("version", false, "print prototype version")
+	ver := flag.Bool("version", false, "print the version")
 	debugLog := flag.Bool("debug-log", false, "log UI/state transitions and content stages to the app log")
 	dump := flag.String("dump", "", "write a diagnostic ANSI frame (not a terminal screenshot)")
-	simulate := flag.Int("simulate", 0, "run this many headless matches per difficulty and print JSON")
-	simulationSeed := flag.Int64("simulation-seed", 20260908, "deterministic headless simulation seed")
-	maxSimulationHands := flag.Int("simulation-max-hands", 200, "maximum hands per simulated match")
-	studyLevels := flag.Int("study-levels", 0, "if >0, run the pacing study with this many single-level matches per character/policy")
-	studyAttempts := flag.Int("study-attempts", 0, "full multi-level attempts per character/policy for --study-levels")
-	studyStack := flag.Int("study-stack", 0, "override starting stack for --study-levels (0 = default)")
 	printSavePath := flag.Bool("print-save-path", false, "print the OS-specific local save path and exit")
 	width := flag.Int("width", 104, "diagnostic dump width only")
 	height := flag.Int("height", 40, "diagnostic dump height only")
 	scroll := flag.Int("scroll", 0, "initial portrait row offset")
 	closed := flag.Bool("drawer-closed", false, "start gameplay with drawer closed for visual comparison")
 	buildInfo := flag.Bool("build-info", false, "print build identity as JSON and exit")
+	colors := flag.String("colors", "truecolor", "terminal palette: truecolor, 256, 16")
 	flag.Parse()
-	switch {
-	case versionOverride != "":
+	termProfile := colorprofile.TrueColor
+	switch *colors {
+	case "truecolor":
+	case "256":
+		termProfile = colorprofile.ANSI256
+	case "16":
+		termProfile = colorprofile.ANSI
+	default:
+		return fmt.Errorf("unknown terminal palette %q", *colors)
+	}
+	ui.Version = strings.TrimSpace(embeddedVersion)
+	if buildinfo.Version != "" {
+		ui.Version = buildinfo.Version
+	}
+	if versionOverride != "" {
 		ui.Version = versionOverride
-		version = versionOverride
-	case false:
-		if v := strings.TrimSpace(embeddedVersion); v != "" {
-			ui.Version = v
-			version = v
-		}
 	}
 	if *ver {
-		fmt.Println("Midnight Royale", version)
+		fmt.Println("Midnight Royale", ui.Version)
 		return nil
 	}
 	if *buildInfo {
 		return printBuildInfo()
-	}
-	if *studyLevels > 0 {
-		results, err := simulation.RunStudy(context.Background(), simulation.StudyConfig{
-			LevelMatches: *studyLevels, Attempts: *studyAttempts,
-			MaxHandsPerLevel: 150, MaxHandsPerAttempt: 400,
-			Seed: *simulationSeed, Stack: *studyStack,
-		})
-		if err != nil {
-			return err
-		}
-		encoder := json.NewEncoder(os.Stdout)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(results)
-	}
-	if *simulate > 0 {
-		results, err := simulation.RunDifficultySuite(context.Background(), simulation.Config{Matches: *simulate, MaxHandsPerMatch: *maxSimulationHands, Seed: *simulationSeed})
-		if err != nil {
-			return err
-		}
-		encoder := json.NewEncoder(os.Stdout)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(results)
 	}
 	if *printSavePath {
 		path, err := progress.DefaultPath()
@@ -210,7 +161,7 @@ func run() error {
 	if e := validate(c); e != nil {
 		return e
 	}
-	a, e := ui.LoadAssets(bundle)
+	a, e := ui.LoadAssets(assets.Art)
 	if e != nil {
 		return e
 	}
@@ -231,27 +182,47 @@ func run() error {
 	diag.SetDebug(*debugLog)
 	defer diag.Close()
 	diag.Printf("startup version=%s namespace=%s data=%s", ui.Version, dataNamespace, dataRoot)
-	diag.Debugf("content: loading preinstalled content")
-	preinstalled, _, e := applyPreinstalledContent(a)
-	if e != nil {
-		diag.Errorf("content load: %v", e)
-		return e
-	}
 	diag.Printf("assets %d scenes %d faces", len(a.Art), len(a.Faces))
-	diag.Printf("content %d characters embedded", len(preinstalled))
 	if *check {
-		fmt.Printf("Verified %d approved 96x72 scenes, %d separate 28x14 faces, %d 94x30 collections, and the 58x31 neon intro. SGR-only UTF-8 / TrueColor.\n", len(a.Art), len(a.Faces), len(a.Collections))
-		wantScenes := 36 * 5
-		if len(a.Art) != wantScenes {
-			return fmt.Errorf("embedded content is incomplete: %d/%d scenes embedded", len(a.Art), wantScenes)
+		if e = a.Validate(); e != nil {
+			return e
 		}
-		fmt.Printf("This build embeds the complete roster (36 characters, %d scenes).\n", wantScenes)
+		fmt.Printf("Verified %d scenes, %d faces, %d collections and the intro.\n", len(a.Art), len(a.Faces), len(a.Collections))
 		return nil
 	}
 	if *dump != "" {
-		return writePublicDiagnosticDump(*dump, bundle, c, *width, *height, *scroll, *closed)
+		return writeDump(*dump, a, c, *width, *height, *scroll, *closed)
 	}
-	c.Installed = preinstalled
+	var remoteProf *remote.Session
+	var prog *tea.Program
+	var exiting atomic.Bool
+	offlineMode := *offline || os.Getenv("MR_OFFLINE") != ""
+	srvURL := strings.TrimSpace(*profileURL)
+	if srvURL == "" {
+		srvURL = strings.TrimSpace(os.Getenv("MR_PROFILE_URL"))
+	}
+	if srvURL == "" {
+		srvURL = remote.DefaultServerURL
+	}
+	if offlineMode {
+		c.HighScoresOffline = true
+	} else if !c.Dev && !c.Demo {
+		c.HighScores = ui.NewHTTPHighScoresFetcher(srvURL, nil)
+	}
+	enableOnlineSync := !c.DisableSave && !c.Dev && !c.Demo && c.SavePath == "" && !offlineMode
+	if enableOnlineSync {
+		remoteProf = remote.NewSession(remote.Config{
+			ServerURL: srvURL,
+			DataDir:   dataRoot,
+			OnSync: func(snap profile.Snapshot) {
+				if !exiting.Load() && prog != nil {
+					prog.Send(ui.ProfileSyncedMsg{Snapshot: snap})
+				}
+			},
+		})
+		c.Profile = remoteProf
+	}
+
 	m := ui.New(c, a)
 	m.Scroll = max(0, min(72-(*height-4), *scroll))
 	if *closed {
@@ -259,7 +230,7 @@ func run() error {
 		m.Reveal = 0
 		m.Focus = "art"
 	}
-	eng := audio.New(bundle)
+	eng := audio.NewWithLogger(sound.Files, diag.Errorf)
 	m.Audio = eng
 	eng.SetEnabled(m.SoundEffects)
 
@@ -271,6 +242,9 @@ func run() error {
 	go func() {
 		<-sig
 		eng.StopAll()
+		if remoteProf != nil {
+			_ = remoteProf.Close()
+		}
 		os.Exit(0)
 	}()
 
@@ -278,8 +252,16 @@ func run() error {
 		ui.Logf = diag.Debugf
 	}
 	diag.Printf("ui: starting")
-	_, e = tea.NewProgram(m, tea.WithColorProfile(colorprofile.TrueColor), tea.WithFilter(ui.FilterUnchangedHover)).Run()
+	prog = tea.NewProgram(m, tea.WithColorProfile(termProfile), tea.WithFilter(ui.FilterUnchangedHover))
+	if remoteProf != nil {
+		remoteProf.StartAutoSync(context.Background())
+	}
+	_, e = prog.Run()
+	exiting.Store(true)
 	eng.StopAll()
+	if remoteProf != nil {
+		_ = remoteProf.Close()
+	}
 	if e != nil {
 		diag.Errorf("ui: %v", e)
 		return e
@@ -288,18 +270,11 @@ func run() error {
 	return nil
 }
 
-// writePublicDiagnosticDump builds a fresh presentation from the intentionally
-// public embedded assets. Installed paid artwork and local installation
-// authority never enter this diagnostic boundary, including in ReleaseTest.
-func writePublicDiagnosticDump(path string, files fs.FS, c ui.Config, width, height, scroll int, closed bool) error {
+// writeDump renders one frame to a file without a terminal.
+func writeDump(path string, assets *ui.Assets, c ui.Config, width, height, scroll int, closed bool) error {
 	if width < 1 || width > 400 || height < 1 || height > 200 {
 		return fmt.Errorf("diagnostic dimensions out of range")
 	}
-	assets, err := ui.LoadAssets(files)
-	if err != nil {
-		return err
-	}
-	c.Installed = nil
 	m := ui.New(c, assets)
 	m.Scroll = max(0, min(72-(height-4), scroll))
 	if closed {
@@ -311,46 +286,15 @@ func writePublicDiagnosticDump(path string, files fs.FS, c ui.Config, width, hei
 	return os.WriteFile(path, []byte(m.View().Content+"\x1b[0m\n"), 0644)
 }
 
-// applyOwnerTestProfile redirects LOCALAPPDATA and APPDATA to the established
-// isolated owner-test profile so a plain launch of the development build lands
-// in the same profile the launcher previously prepared. It is a no-op off
-// Windows, where the ETNTestnet namespace already isolates the data.
-func applyOwnerTestProfile() {
-	local := os.Getenv("LOCALAPPDATA")
-	if local == "" {
-		return // non-Windows: the ETNTestnet namespace isolates data
-	}
-	root := filepath.Join(local, "MidnightRoyale-ETN-Testnet-OwnerTests", "owner")
-	os.Setenv("LOCALAPPDATA", filepath.Join(root, "Local"))
-	os.Setenv("APPDATA", filepath.Join(root, "Roaming"))
-}
-
-// printBuildInfo reports the compile-time build identity, separate from the
-// user-facing version string.
+// printBuildInfo reports the compile-time build identity as JSON.
 func printBuildInfo() error {
-	info := struct {
-		Version                     string `json:"version"`
-		Edition                     string `json:"edition"`
-		Environment                 string `json:"environment"`
-		Channel                     string `json:"channel"`
-		Commit                      string `json:"commit"`
-		Built                       string `json:"built"`
-		OS                          string `json:"os"`
-		Arch                        string `json:"arch"`
-		MetadataFormat              int    `json:"metadata_format"`
-		ReleaseSigningKeyID         string `json:"release_signing_key_id,omitempty"`
-		ReleaseSigningPreviousKeyID string `json:"release_signing_previous_key_id,omitempty"`
-		BuildIdentity               string `json:"build_identity,omitempty"`
-		ReleaseBuildConfig          string `json:"release_build_config,omitempty"`
-	}{
-		Version: ui.Version, Edition: "open", Environment: "production",
-		Channel: "stable", Commit: buildCommit, Built: buildTime,
-		OS: runtime.GOOS, Arch: runtime.GOARCH, MetadataFormat: 1,
-		ReleaseSigningKeyID: releaseSigningKeyID, ReleaseSigningPreviousKeyID: releaseSigningPreviousKeyID,
-		BuildIdentity:      releaseBuildIdentity,
-		ReleaseBuildConfig: releaseBuildConfig,
+	commit := buildCommit
+	if commit == "unknown" && buildinfo.Commit != "unknown" {
+		commit = buildinfo.Commit
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(info)
+	built := buildTime
+	if built == "unknown" && buildinfo.Built != "unknown" {
+		built = buildinfo.Built
+	}
+	return buildinfo.WriteJSON(os.Stdout, "midnight-royale", ui.Version, commit, built, assets.Art)
 }

@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
-	"midnight-royale/internal/audio"
+	"midnight-royale/internal/cell"
 	"midnight-royale/internal/game"
+	"midnight-royale/internal/sfx"
 )
 
 // showdownState holds an immutable copy of a settled hand for the result
@@ -95,7 +94,7 @@ func (m *Model) SetSFXListener(fn func(name string)) {
 func (m *Model) clearShowdown() {
 	m.Showdown = nil
 	if m.Audio != nil {
-		m.Audio.Stop(audio.CardShuffle)
+		m.Audio.Stop(sfx.CardShuffle)
 	}
 }
 
@@ -140,7 +139,7 @@ func (m *Model) enterShowdown(result game.HandResultState) {
 	m.Reveal = m.geometry().DrawerH
 	m.Focus = "actions"
 	m.Action = 0
-	m.sfx(audio.CardPlace)
+	m.sfx(sfx.CardPlace)
 }
 
 // outcomeFor maps a settled hand result (tie flag + winner) to its banner
@@ -186,17 +185,35 @@ func (m *Model) settledOutcome(t Theme) (text, color string, ok bool) {
 	return "", "", false
 }
 
-// resultBanner renders the prominent, static hand-outcome banner centred within
-// w cells: two solid block pairs flank the outcome text with one space between
-// each block and the text, all in the outcome colour and bold. Width is
-// measured ANSI-aware so the Unicode blocks and SGR codes size correctly.
+// resultBanner returns the hand-outcome banner as an ANSI string (kept for unit tests).
 func (m *Model) resultBanner(text, color string, w int, t Theme) string {
+	c := newCanvas(w, 1, t.Panel)
+	m.drawResultBanner(c, 0, 0, w, text, color, t)
+	return c.String()
+}
+
+// drawResultBanner renders the prominent, static hand-outcome banner centred
+// within w cells directly into the canvas.
+func (m *Model) drawResultBanner(c *Canvas, x, y, w int, text, color string, t Theme) {
 	block := m.sym("██", "##")
-	line := paint(block+" "+text+" "+block, color, t.Panel, true)
-	width := ansi.StringWidth(line)
-	left := (w - width) / 2
-	right := w - left - width
-	return fill(left, t.Panel) + line + fill(right, t.Panel)
+	bw := cell.PlainWidth(block)
+	tw := cell.PlainWidth(text)
+	width := bw + 1 + tw + 1 + bw
+	left := max(0, (w-width)/2)
+	right := max(0, w-left-width)
+	c.putRepeat(x, y, ' ', left, t.Text, t.Panel, false)
+	cx := x + left
+	c.putStyled(cx, y, block, color, t.Panel, true)
+	cx += bw
+	c.putStyled(cx, y, " ", color, t.Panel, true)
+	cx++
+	c.putStyled(cx, y, text, color, t.Panel, true)
+	cx += tw
+	c.putStyled(cx, y, " ", color, t.Panel, true)
+	cx++
+	c.putStyled(cx, y, block, color, t.Panel, true)
+	cx += bw
+	c.putRepeat(cx, y, ' ', right, t.Text, t.Panel, false)
 }
 
 func (m *Model) showdownKey(k string) {
@@ -245,7 +262,7 @@ func (m *Model) shuffleTick(token uint64) {
 		return
 	}
 	m.Showdown.ShufflePlayed = true
-	m.sfx(audio.CardShuffle)
+	m.sfx(sfx.CardShuffle)
 }
 
 // beginDealReveal starts the initial left-to-right deal. Reduced motion reveals
@@ -258,7 +275,7 @@ func (m *Model) beginDealReveal() {
 	if m.Config.ReducedMotion {
 		m.dealReveal = false
 		m.dealRevealed = 5
-		m.sfx(audio.CardSlide)
+		m.sfx(sfx.CardSlide)
 		return
 	}
 	m.dealReveal = true
@@ -276,7 +293,7 @@ func (m *Model) dealTick() {
 		return
 	}
 	m.dealRevealed++
-	m.sfx(audio.CardSlide)
+	m.sfx(sfx.CardSlide)
 	if m.dealRevealed >= 5 {
 		m.dealReveal = false
 	}
@@ -287,17 +304,7 @@ func (m *Model) dealTick() {
 func (m *Model) blitDrawer(c *Canvas, d *Canvas, g Geometry) {
 	reveal := min(m.Reveal, g.DrawerH)
 	base := m.H - 1 - reveal
-	for y := 0; y < reveal; y++ {
-		c.put(1, base+y, d.Lines[y])
-	}
-	for _, h := range d.Hits {
-		if h.Y < reveal {
-			h.X++
-			h.Y += base
-			h.H = min(h.H, base+reveal-h.Y)
-			c.Hits = append(c.Hits, h)
-		}
-	}
+	c.blit(1, base, d, reveal)
 }
 
 // showdownDrawer renders the result inspection view inside the existing card
@@ -305,10 +312,15 @@ func (m *Model) blitDrawer(c *Canvas, d *Canvas, g Geometry) {
 func (m *Model) showdownDrawer(c *Canvas, t Theme) {
 	g := m.geometry()
 	d := newCanvas(m.W-2, g.DrawerH, t.Panel)
+	defer d.release()
 	d.HoverID = m.HoverID
 	pt := t
 	pt.BG = t.Panel
-	d.put(0, 0, paint(strings.Repeat(m.sym("─", "-"), d.W), t.Accent, t.Panel, false))
+	hz := '─'
+	if m.Config.ASCII {
+		hz = '-'
+	}
+	d.putRepeat(0, 0, hz, d.W, t.Accent, t.Panel, false)
 
 	show := m.Showdown
 	name := m.character().Name
@@ -316,10 +328,10 @@ func (m *Model) showdownDrawer(c *Canvas, t Theme) {
 	if show.ShowMine {
 		heading, headingColor = "YOUR HAND", t.Good
 	}
-	d.put(3, 1, paint(heading, headingColor, t.Panel, true))
+	d.putStyled(3, 1, heading, headingColor, t.Panel, true)
 
 	if text, color, ok := m.settledOutcome(t); ok {
-		d.put(0, 2, m.resultBanner(text, color, d.W, t))
+		m.drawResultBanner(d, 0, 2, d.W, text, color, t)
 	}
 
 	cw, gap := 13, 3
@@ -329,16 +341,16 @@ func (m *Model) showdownDrawer(c *Canvas, t Theme) {
 		hand = show.HumanHand
 	}
 	for i := 0; i < 5; i++ {
-		d.put(start+i*(cw+gap), 3, m.showdownCard(hand[i], cw, t, headingColor))
+		m.drawShowdownCard(d, start+i*(cw+gap), 3, hand[i], cw, t, headingColor)
 	}
-	d.put(3, 10, paint(name+"'s hand: "+describeScore(show.OppScore), t.Text, t.Panel, false))
-	d.put(3, 11, paint("Your hand: "+describeScore(show.HumanScore), t.Text, t.Panel, false))
+	d.putStyled(3, 10, name+"'s hand: "+describeScore(show.OppScore), t.Text, t.Panel, false)
+	d.putStyled(3, 11, "Your hand: "+describeScore(show.HumanScore), t.Text, t.Panel, false)
 
 	actions := m.actions()
 	x := d.W - 3
 	for i := len(actions) - 1; i >= 0; i-- {
 		label := actions[i]
-		w := ansi.StringWidth(label) + 2
+		w := cell.PlainWidth(label) + 2
 		x -= w
 		d.button(x, 12, label, fmt.Sprintf("action:%d", i), m.Focus == "actions" && m.Action == i, pt)
 		x -= 2
@@ -346,21 +358,9 @@ func (m *Model) showdownDrawer(c *Canvas, t Theme) {
 	m.blitDrawer(c, d, g)
 }
 
-// showdownCard renders one face-up card with a distinct ownership accent frame.
-func (m *Model) showdownCard(card game.Card, w int, t Theme, accent string) string {
+// drawShowdownCard renders one face-up card with a distinct ownership accent frame.
+func (m *Model) drawShowdownCard(c *Canvas, x, y int, card game.Card, w int, t Theme, accent string) {
 	rank := "--23456789TJQKA"[card.Rank : card.Rank+1]
-	suit := []string{m.sym("♣", "C"), m.sym("♦", "D"), m.sym("♥", "H"), m.sym("♠", "S")}[card.Suit]
-	inner := []string{
-		fmt.Sprintf("%-*s", w-2, rank+" "+suit),
-		strings.Repeat(" ", w-2),
-		strings.Repeat(" ", (w-3)/2) + suit + strings.Repeat(" ", (w-2)-(w-3)/2-1),
-		strings.Repeat(" ", w-2),
-		fmt.Sprintf("%*s", w-2, suit+" "+rank),
-	}
-	b := lipgloss.RoundedBorder()
-	if m.Config.ASCII {
-		b = lipgloss.ASCIIBorder()
-	}
-	s := lipgloss.NewStyle().Foreground(lipgloss.Color(suitInk(card.Suit, t))).Background(lipgloss.Color(t.Card)).Border(b).BorderForeground(lipgloss.Color(accent)).BorderBackground(lipgloss.Color(t.Card))
-	return s.Render(strings.Join(inner, "\n"))
+	suit := m.suitRune(card.Suit)
+	m.drawFaceUpCard(c, x, y, w, rank[0], suit, suitInk(card.Suit, t), t.Card, accent, false)
 }

@@ -1,0 +1,7 @@
+[Unit]
+Description=Midnight Royale SSH & Audio Bridge Healthcheck
+After=mrssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c '/usr/local/sbin/mr-healthcheck.sh || (logger -t mr-healthcheck "unhealthy; restarting mrssh.service"; systemctl restart mrssh.service; sleep 2; /usr/local/sbin/mr-healthcheck.sh)'

@@ -5,85 +5,53 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"midnight-royale/internal/cell"
+	"midnight-royale/internal/introanim"
 )
 
 const exitScreen = "exit"
 
-// Fixed VGA-inspired palette for the native exit screen.
-const (
-	exitBG     = "#000000" // black full-screen background
-	exitPanel  = "#AA0000" // deep-red message panel
-	exitBorder = "#550000" // darker red border
-	exitBody   = "#FFFF55" // warm off-white body text
-	exitHi     = "#FFFFFF" // bright white highlights
-	exitURL    = "#55FFFF" // cyan URL / selected accent
-	exitTri    = "#FF5555" // red triangular accent
-)
-
-// exitMaxText is the display width of the longest unwrapped copy line.
-const exitMaxText = 63
-
-const exitFooter = "Press Enter to return to your terminal..."
-
-type exitStyle int
-
-const (
-	exitTextStyle exitStyle = iota
-	exitTitleStyle
-	exitLinkStyle
-)
-
-type exitLine struct {
-	text  string
-	style exitStyle
+type exitLink struct {
+	suit, asciiSuit, label, url string
+	color                       cell.Color
 }
 
-// exitCopy is the exact farewell copy. Blank lines are paragraph breaks that
-// the compact layout collapses when the terminal is too short to show them.
-var exitCopy = []exitLine{
-	{"MIDNIGHT ROYALE: A terminal game by 0xNorin.", exitTitleStyle},
-	{"", exitTextStyle},
-	{"Quit already?", exitTitleStyle},
-	{"", exitTextStyle},
-	{"That's alright. Midnight Royale has released its grip on your", exitTextStyle},
-	{"terminal and returned you safely to the operating system.", exitTextStyle},
-	{"", exitTextStyle},
-	{"For now.", exitTextStyle},
-	{"", exitTextStyle},
-	{"Somewhere at 0xNorin, another game is being compiled. Perhaps", exitTextStyle},
-	{"another card table. Perhaps something entirely different.", exitTextStyle},
-	{"We rarely know ourselves until it starts working.", exitTextStyle},
-	{"", exitTextStyle},
-	{"0xNorin makes small games, terminal oddities, pixel experiments", exitTextStyle},
-	{"and software for people who still think a blinking cursor is", exitTextStyle},
-	{"an invitation rather than an error message.", exitTextStyle},
-	{"", exitTextStyle},
-	{"Midnight Royale will continue to receive new collections and", exitTextStyle},
-	{"surprises. Other games are coming too.", exitTextStyle},
-	{"", exitTextStyle},
-	{"You can keep track of all this unnecessary activity here:", exitTextStyle},
-	{"", exitTextStyle},
-	{"https://0xnorin.app/", exitLinkStyle},
-	{"", exitTextStyle},
-	{"Tell your friends. Or don't.", exitTextStyle},
-	{"They'll probably find it eventually.", exitTextStyle},
-	{"", exitTextStyle},
-	{"Thanks for playing Midnight Royale.", exitTitleStyle},
-	{"", exitTextStyle},
-	{"-- 0xNorin", exitTextStyle},
-}
+var (
+	exitNightColor  = cell.Hex("#0D101C")
+	exitPurpleColor = cell.Hex("#1C1134")
+	exitGoldColor   = cell.Hex("#FFE0A0")
+	exitBottomGold  = cell.Hex("#DDB979")
+	exitCreamColor  = cell.Hex("#F3EDDE")
+
+	// Fixed, approved farewell destinations. Keep longer URLs before prefixes
+	// (https://0xnorin.app/ is a prefix of https://0xnorin.app/midnight-royale/)
+	// so exitLinkedURLs replaces every URL cleanly in one pass.
+	exitLinks = []exitLink{
+		{"♠", "S", "Check your high scores", HighScoresWebURL, cell.Hex("#72F5FF")},
+		{"♥", "H", "Midnight Royale updates", "https://0xnorin.app/midnight-royale/", cell.Hex("#FF89CF")},
+		{"♦", "D", "Upcoming games by 0xNorin", "https://0xnorin.app/", cell.Hex("#C1ABFF")},
+	}
+
+	exitLinkedURLs = func() *strings.Replacer {
+		var pairs []string
+		for _, l := range exitLinks {
+			pairs = append(pairs, l.url, ansi.SetHyperlink(l.url)+l.url+ansi.ResetHyperlink())
+		}
+		return strings.NewReplacer(pairs...)
+	}()
+)
 
 // requestExit routes a deliberate quit action to the native exit screen. The
 // first request opens the screen (consuming the input that triggered it); a
 // request that arrives while the screen is already open terminates the program
-// cleanly. The update-restart path (applyUpdateCommit) bypasses this and
-// returns tea.Quit directly, so a restart never shows the farewell screen.
+// cleanly. The update-restart path bypasses this and returns tea.Quit directly,
+// so a restart never shows the farewell screen.
 func (m *Model) requestExit() tea.Cmd {
 	if m.Screen == exitScreen {
 		return tea.Quit
 	}
 	m.goScreen(exitScreen)
-	m.ExitScroll = 0
 	return nil
 }
 
@@ -128,185 +96,96 @@ func (m *Model) quitToMenuChoice(abandon bool) {
 }
 
 // exitScreenKey handles keyboard input while the exit screen is visible.
-// Enter, Escape and q are deliberate exits; the arrow and page keys scroll the
-// panel when it overflows a small terminal. Ctrl+C is handled earlier in
-// Update and never reaches this method.
-func (m *Model) exitScreenKey(k string, repeat bool) {
+// Enter, Escape and q/Q are deliberate exits. Ctrl+C is handled earlier in
+// Update and terminates immediately when the exit screen is open.
+func (m *Model) exitScreenKey(k string, _ bool) {
 	switch k {
-	case "enter", "esc", "q":
+	case "enter", "esc", "q", "Q":
 		m.QuitRequested = true
-	case "up":
-		m.ExitScroll--
-	case "down":
-		m.ExitScroll++
-	case "pgup":
-		m.ExitScroll -= 5
-	case "pgdown":
-		m.ExitScroll += 5
 	}
 }
 
-// exitTextWidth returns the body text width that fits the terminal, clamped so
-// the panel always stays on screen.
-func (m *Model) exitTextWidth() int {
-	tw := exitMaxText
-	if fit := m.W - 8; fit < tw {
-		tw = fit
-	}
-	if tw < 8 {
-		tw = 8
-	}
-	return tw
-}
-
-// exitBodyRows wraps the copy to the current text width and decides how much
-// of it to show. It returns the full list (with paragraph breaks), a compact
-// list (breaks collapsed), or a scrollable window when even the compact list
-// is taller than the terminal.
-func (m *Model) exitBodyRows(textW int) (rows []exitLine, viewH int, scrollable bool) {
-	var all []exitLine
-	for _, ln := range exitCopy {
-		for _, part := range strings.Split(ansi.Wrap(ln.text, textW, ""), "\n") {
-			all = append(all, exitLine{part, ln.style})
-		}
-	}
-	// panel chrome: top/bottom border; below the panel: footer.
-	avail := m.H - 3
-	if avail < 1 {
-		avail = 1
-	}
-	if len(all) <= avail {
-		return all, len(all), false
-	}
-	compact := make([]exitLine, 0, len(all))
-	for _, ln := range all {
-		if ln.text != "" {
-			compact = append(compact, ln)
-		}
-	}
-	if len(compact) <= avail {
-		return compact, len(compact), false
-	}
-	return compact, avail, true
-}
-
-func exitFill(c *Canvas, x, y, w, h int, bg string) {
-	for j := 0; j < h; j++ {
-		c.put(x, y+j, fill(w, bg))
-	}
-}
-
-// exitScreen renders the native DOS-style farewell screen. It is drawn at any
-// terminal size (bypassing the gameplay resize hint) and never truncates
-// essential copy: below the compact threshold the panel scrolls.
-func (m *Model) exitScreen(c *Canvas, t Theme) {
-	for i := range c.Lines {
-		c.Lines[i] = fill(c.W, exitBG)
-	}
-	if m.W < 30 || m.H < 8 {
-		m.exitScreenMinimal(c)
+// exitScreen renders the static neon farewell screen matching the opening
+// composition. It renders safely at any terminal size (bypassing the gameplay
+// resize hint) and falls back to a compact centered text layout below 100x35.
+func (m *Model) exitScreen(c *Canvas, _ Theme) {
+	w, h := c.W, c.H
+	c.fillColor(0, 0, w, h, exitNightColor)
+	if w < 1 || h < 1 {
 		return
 	}
-	m.exitScreenPanel(c)
-}
-
-func (m *Model) exitScreenMinimal(c *Canvas) {
-	type row struct {
-		s, fg string
-		bold  bool
-	}
-	rows := []row{
-		{"MIDNIGHT ROYALE", exitHi, true},
-		{"Thanks for playing. https://0xnorin.app/", exitURL, false},
-		{exitFooter, exitBody, false},
-	}
-	var rendered []string
-	for _, r := range rows {
-		for _, part := range strings.Split(ansi.Wrap(r.s, max(8, m.W-4), ""), "\n") {
-			rendered = append(rendered, paint(part, r.fg, exitBG, r.bold))
+	put := func(x, y int, text string, fg, bg cell.Color) {
+		if y < 0 || y >= h || x >= w {
+			return
 		}
+		cell.WritePlain(c.Cells[y*w+max(0, x):(y+1)*w], text, fg, bg, cell.Bold)
 	}
-	startY := max(0, (m.H-len(rendered))/2)
-	for i, r := range rendered {
-		c.put(max(0, (m.W-ansi.StringWidth(r))/2), startY+i, r)
+	center := func(y int, text string, fg, bg cell.Color) {
+		put(w/2-cell.PlainWidth(text)/2, y, text, fg, bg)
 	}
-}
 
-func (m *Model) exitScreenPanel(c *Canvas) {
-	textW := m.exitTextWidth()
-	body, viewH, scrollable := m.exitBodyRows(textW)
-
-	if scrollable {
-		maxScroll := len(body) - viewH
-		if m.ExitScroll < 0 {
-			m.ExitScroll = 0
+	if w < 100 || h < 35 {
+		// Compact fallback keeps the URLs and exit prompt readable after a resize.
+		top := max(0, (h-7)/2)
+		if h >= 7 {
+			center(top, "MIDNIGHT ROYALE", exitGoldColor, exitNightColor)
+			center(top+1, "Thanks for playing!", exitCreamColor, exitNightColor)
+			top += 3
 		}
-		if m.ExitScroll > maxScroll {
-			m.ExitScroll = maxScroll
+		for i, l := range exitLinks {
+			if top+i >= h-1 {
+				break
+			}
+			url := l.url
+			if len(url) > w {
+				url = strings.TrimPrefix(url, "https://")
+			}
+			if len(url) > w {
+				url = l.label
+			}
+			center(top+i, url, l.color, exitNightColor)
 		}
-	} else {
-		m.ExitScroll = 0
-	}
-	start := m.ExitScroll
-	visible := body[start : start+viewH]
-
-	pad := 2
-	panelW := textW + 2*pad + 2
-	if panelW > m.W {
-		panelW = m.W
-	}
-	panelX := (m.W - panelW) / 2
-	if panelX < 0 {
-		panelX = 0
-	}
-	panelH := viewH + 2 // top/bottom border
-	total := panelH + 1 // footer below the panel
-	blockY := 0
-	if total < m.H {
-		blockY = (m.H - total) / 2
-	}
-	panelY := blockY
-
-	m.exitPanel(c, panelX, panelY, panelW, panelH, pad, visible)
-
-	if footerY := panelY + panelH; footerY < m.H {
-		c.center(footerY, paint(exitFooter, exitBody, exitBG, false))
+		center(min(h-1, top+4), "Enter to exit", exitGoldColor, exitNightColor)
+		return
 	}
 
-	if scrollable {
-		if start > 0 {
-			c.put(panelX+panelW/2, panelY, paint(m.sym("▲", "^"), exitTri, exitBorder, false))
+	// Render the settled neon title backdrop directly into the shared canvas,
+	// omitting the opening ENTER THE NIGHT prompt, then composite the farewell
+	// panel at the exact same vertical bounds.
+	layout := m.introRenderer.RenderInto(c.Cells, w, h, introanim.SettledTime, introanim.Options{
+		ASCII:      m.Config.ASCII,
+		SkipPrompt: true,
+	})
+	top, bottom := layout.PanelTop, layout.PanelBottom
+	const width = 77
+	left := w/2 - width/2
+
+	tl, tr, bl, br := m.sym("╭", "+"), m.sym("╮", "+"), m.sym("╰", "+"), m.sym("╯", "+")
+	horiz, vert := m.sym("─", "-"), m.sym("│", "|")
+	star := m.sym("✦", "*")
+	arrow := m.sym("›", ">")
+
+	for y := top; y <= bottom; y++ {
+		for x := left; x < left+width; x++ {
+			c.Cells[y*w+x] = cell.Cell{Rune: ' ', BG: exitPurpleColor}
 		}
-		if start+viewH < len(body) {
-			c.put(panelX+panelW/2, panelY+panelH-1, paint(m.sym("▼", "v"), exitTri, exitBorder, false))
+		put(left, y, vert, exitGoldColor, exitPurpleColor)
+		put(left+width-1, y, vert, exitGoldColor, exitPurpleColor)
+	}
+	rule := strings.Repeat(horiz, width-2)
+	put(left, top, tl+rule+tr, exitGoldColor, exitPurpleColor)
+	put(left, bottom, bl+rule+br, exitBottomGold, exitPurpleColor)
+	center(top, "  "+star+"  T H A N K S   F O R   P L A Y I N G  "+star+"  ", exitGoldColor, exitPurpleColor)
+	for i, l := range exitLinks {
+		y := top + 2 + i
+		suit := l.suit
+		if m.Config.ASCII {
+			suit = l.asciiSuit
 		}
+		put(left+4, y, suit, l.color, exitPurpleColor)
+		put(left+7, y, l.label, exitCreamColor, exitPurpleColor)
+		put(left+34, y, arrow, l.color, exitPurpleColor)
+		put(left+37, y, l.url, l.color, exitPurpleColor)
 	}
-}
-
-func (m *Model) exitPanel(c *Canvas, x, y, panelW, panelH, pad int, visible []exitLine) {
-	horiz := m.sym("─", "-")
-	vert := m.sym("│", "|")
-	tl, tr, bl, br := m.sym("┌", "+"), m.sym("┐", "+"), m.sym("└", "+"), m.sym("┘", "+")
-
-	exitFill(c, x, y, panelW, panelH, exitPanel)
-
-	// Border in the darker red.
-	c.put(x, y, paint(tl+strings.Repeat(horiz, panelW-2)+tr, exitBorder, exitPanel, false))
-	c.put(x, y+panelH-1, paint(bl+strings.Repeat(horiz, panelW-2)+br, exitBorder, exitPanel, false))
-	for j := 1; j < panelH-1; j++ {
-		c.put(x, y+j, paint(vert, exitBorder, exitPanel, false))
-		c.put(x+panelW-1, y+j, paint(vert, exitBorder, exitPanel, false))
-	}
-
-	// Body text, left-aligned with a two-cell inset.
-	for i, ln := range visible {
-		fg, bold := exitBody, false
-		switch ln.style {
-		case exitTitleStyle:
-			fg, bold = exitHi, true
-		case exitLinkStyle:
-			fg, bold = exitURL, true
-		}
-		c.put(x+1+pad, y+1+i, paint(ln.text, fg, exitPanel, bold))
-	}
+	center(bottom, "   ENTER   Return to terminal   ", exitNightColor, exitGoldColor)
 }

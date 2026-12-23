@@ -1,36 +1,36 @@
 package ui
 
-import tea "charm.land/bubbletea/v2"
+import (
+	"os"
 
-type codeClipboardMsg struct {
-	Content string
-	Err     error
+	tea "charm.land/bubbletea/v2"
+)
+
+// writeNativeClipboard writes text to the local OS clipboard on non-hosted
+// desktop sessions (where terminals such as macOS Terminal.app or Windows
+// conhost may not support OSC 52). Overridden in tests so unit tests never
+// touch the host clipboard.
+var writeNativeClipboard = platformWriteNativeClipboard
+
+// isRemoteSSHSession reports whether the desktop binary itself is running
+// inside an external SSH session (where OSC 52 targets the remote user's
+// clipboard and local OS clipboard helpers would target the wrong host).
+var isRemoteSSHSession = func() bool {
+	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
 }
 
-var readCodeClipboard = platformReadCodeClipboard
-
-func readCodeClipboardCommand() tea.Cmd {
-	return func() tea.Msg {
-		content, err := readCodeClipboard()
-		return codeClipboardMsg{Content: content, Err: err}
+func (m *Model) clipboardCommands(clip string) []tea.Cmd {
+	if clip == "" {
+		return nil
 	}
-}
-
-// writeClipboard copies text to the native OS clipboard. It is a variable so
-// tests can substitute a fake without touching the real clipboard.
-var writeClipboard = platformWriteClipboard
-
-// copyResultMsg reports the outcome of an asynchronous clipboard write. Token
-// identifies the write so a late result cannot clobber a newer copy.
-type copyResultMsg struct {
-	Token uint64
-	Err   error
-}
-
-// writeClipboardCommand performs a clipboard write off the UI loop and reports
-// success or failure back to the Bubble Tea update loop.
-func writeClipboardCommand(content string, token uint64) tea.Cmd {
-	return func() tea.Msg {
-		return copyResultMsg{Token: token, Err: writeClipboard(content)}
+	cmds := []tea.Cmd{tea.SetClipboard(clip)}
+	if !m.Config.Hosted && !isRemoteSSHSession() {
+		if fn := writeNativeClipboard; fn != nil {
+			cmds = append(cmds, func() tea.Msg {
+				_ = fn(clip)
+				return nil
+			})
+		}
 	}
+	return cmds
 }
