@@ -10,7 +10,7 @@
   .card { width:100%; max-width:700px; background:var(--panel); border:1px solid var(--accent); border-radius:8px; padding:1.4rem; }
   h1 { margin:0 0 0.25rem; color:var(--accent); font-size:1.2rem; letter-spacing:0.06em; }
   .sub { color:var(--muted); margin:0 0 1rem; font-size:0.86rem; }
-  .ways { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:0.65rem; margin:0 0 1.1rem; }
+  .ways { margin:0 0 1.1rem; }
   .way { background:#121424; border:1px solid #2b2d44; border-radius:6px; padding:0.7rem 0.85rem; font-size:0.82rem; }
   .way.active { border-color:var(--accent); }
   .way b { color:var(--accent); display:block; margin-bottom:0.25rem; font-size:0.86rem; }
@@ -36,22 +36,14 @@
 <body>
 <div class="card">
   <h1>MIDNIGHT ROYALE — SSH AUDIO</h1>
-  <p class="sub">SSH is text-only, so audio runs locally. Pick one option — or skip to play muted.</p>
+  <p class="sub">SSH is text-only, so audio runs locally in your browser — or skip to play muted.</p>
 
   <div class="ways">
     <div class="way active">
-      <b>1. Browser (here — zero install)</b>
-      <p>Keep this tab open while playing. Sounds cache locally once (~1.1 MB). No game state leaves SSH.</p>
+      <b>Browser audio (zero install)</b>
+      <p>Keep this tab open while playing. Sounds cache locally once (~1.5 MB). No game state leaves SSH.</p>
       <div class="copy-row">
         <button id="copyLinkBtn" class="secondary mini" type="button">Copy browser link</button>
-      </div>
-    </div>
-    <div class="way">
-      <b>2. Terminal helper (no browser)</b>
-      <p>Small local tool (<code>mraudio</code>) that caches sounds once in your user cache folder.<a id="helperDownload" href="#" style="display:none" target="_blank" rel="noopener">Download</a></p>
-      <div class="copy-row">
-        <code id="helperCmd">mraudio http://127.0.0.1:22223/ XXXX-XXXX</code>
-        <button id="copyHelperBtn" class="secondary mini" type="button">Copy command</button>
       </div>
     </div>
   </div>
@@ -89,9 +81,6 @@
     skip: document.getElementById('skipBtn'),
     packInfo: document.getElementById('packInfo'),
     connStatus: document.getElementById('connStatus'),
-    helperCmd: document.getElementById('helperCmd'),
-    helperDownload: document.getElementById('helperDownload'),
-    copyHelper: document.getElementById('copyHelperBtn'),
     copyLink: document.getElementById('copyLinkBtn'),
     stBytes: document.getElementById('stBytes'),
     stCache: document.getElementById('stCache'),
@@ -143,18 +132,9 @@
   let baseURL = (window.location && window.location.origin) ? (window.location.origin + '/') : 'http://127.0.0.1:22223/';
   let lastKnownCode = '';
 
-  function currentHelperCmd() {
-    const codeHint = (els.code && els.code.value.trim()) || lastKnownCode || 'XXXX-XXXX';
-    return `mraudio ${baseURL} ${codeHint}`;
-  }
-
   function currentBrowserLink() {
     const codeHint = (els.code && els.code.value.trim()) || lastKnownCode;
     return codeHint ? `${baseURL.replace(/\/+$/, '')}/#pair=${codeHint}` : baseURL;
-  }
-
-  function refreshHelperCmd() {
-    if (els.helperCmd) els.helperCmd.textContent = currentHelperCmd();
   }
 
   async function copyText(text, btn, defaultLabel) {
@@ -195,7 +175,6 @@
       const prefill = m[1].toUpperCase();
       lastKnownCode = prefill;
       els.code.value = prefill;
-      refreshHelperCmd();
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '', (loc.pathname || '/') + (loc.search || ''));
       }
@@ -212,11 +191,6 @@
       if (!resp.ok) return;
       const info = await resp.json();
       if (info.base_url) baseURL = info.base_url;
-      refreshHelperCmd();
-      if (els.helperDownload && info.helper_url) {
-        els.helperDownload.href = info.helper_url;
-        if (els.helperDownload.style) els.helperDownload.style.display = 'inline';
-      }
     } catch (_) {}
   }
 
@@ -477,13 +451,9 @@
     });
     els.code.addEventListener('input', () => {
       lastKnownCode = els.code.value.trim().toUpperCase();
-      refreshHelperCmd();
     });
   }
 
-  if (els.copyHelper) {
-    els.copyHelper.addEventListener('click', () => copyText(currentHelperCmd(), els.copyHelper, 'Copy command'));
-  }
   if (els.copyLink) {
     els.copyLink.addEventListener('click', () => copyText(currentBrowserLink(), els.copyLink, 'Copy browser link'));
   }

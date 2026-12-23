@@ -237,6 +237,9 @@ func (m *Model) portrait(c *Canvas, t Theme) {
 // Gallery. Callers own their cursor/scroll state and availability decision.
 func (m *Model) paintPortrait(c *Canvas, t Theme, a *art.Art, scroll int, g Geometry) {
 	c.art(g.ArtX, g.ArtY, a, scroll, g.ArtH)
+	if m.Screen == "game" {
+		m.applyActivePortraitPatches(c, g, scroll)
+	}
 	c.markScrollRows(g, a, scroll)
 	contentH := a.Height
 	thumb := max(1, g.ArtH*g.ArtH/max(1, contentH))

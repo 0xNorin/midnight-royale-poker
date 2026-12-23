@@ -1,4 +1,4 @@
-# Midnight Royale 2.3.1
+# Midnight Royale 2.4.0
 
 A heads-up five-card draw poker game for the terminal. Free, open source under
 the MIT license, playable offline or with automatic Save Code sync across SSH
@@ -39,12 +39,12 @@ go build -o midnight-royale .
 An optional Wish SSH server (`cmd/mrssh`) builds from the exact same codebase
 and serves the full game over SSH (ephemeral guest sessions by default, with
 optional private Save Code player profiles when `MR_PROFILE_DB` is configured;
-muted by default, with optional local audio via **Browser** or **`mraudio`**):
+muted by default, with optional local audio via **Browser**):
 
 ```bash
 make build-all
 make ssh-local         # connect via: ssh -p 22222 127.0.0.1
-make ssh-local-audio   # adds optional audio (Browser or bin/mraudio) on http://127.0.0.1:22223/
+make ssh-local-audio   # adds optional browser audio on http://127.0.0.1:22223/
 ```
 
 See `docs/SSH.md` and `docs/TESTING.md` for details.

@@ -234,6 +234,7 @@ func (m *Model) stopVictorySound() {
 		return
 	}
 	m.victorySoundOn = false
+	m.majorCueUntil = time.Time{}
 	if m.Audio != nil {
 		m.Audio.Stop(sfx.Win)
 	}

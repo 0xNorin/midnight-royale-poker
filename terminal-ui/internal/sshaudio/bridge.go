@@ -50,9 +50,6 @@ type BridgeOptions struct {
 	// PublicURL overrides the URL printed in SSH menus when mrssh sits behind
 	// an HTTPS reverse proxy (must be a clean base URL with no query/secrets).
 	PublicURL string
-	// HelperURL is an optional download URL for the mraudio local helper shown
-	// on the web audio page (e.g. a GitHub Releases page).
-	HelperURL string
 }
 
 type ipPairGuard struct {
@@ -73,7 +70,6 @@ type Bridge struct {
 	baseURL    string
 	publicHost string
 	secure     bool
-	helperURL  string
 
 	mu            sync.Mutex
 	sessionsByID  map[string]*Session
@@ -90,7 +86,7 @@ func StartBridge(listenAddr, packDir string) (*Bridge, error) {
 	return StartBridgeWithOptions(listenAddr, packDir, BridgeOptions{})
 }
 
-// StartBridgeWithOptions starts the audio bridge with optional public/helper URLs.
+// StartBridgeWithOptions starts the audio bridge with optional public URL metadata.
 func StartBridgeWithOptions(listenAddr, packDir string, opts BridgeOptions) (*Bridge, error) {
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:22223"
@@ -134,7 +130,6 @@ func StartBridgeWithOptions(listenAddr, packDir string, opts BridgeOptions) (*Br
 		baseURL:       baseURL,
 		publicHost:    publicHost,
 		secure:        strings.HasPrefix(strings.ToLower(baseURL), "https://"),
-		helperURL:     strings.TrimSpace(opts.HelperURL),
 		sessionsByID:  map[string]*Session{},
 		codeToSession: map[string]*Session{},
 		tokenToSess:   map[string]*Session{},
@@ -216,7 +211,6 @@ func (b *Bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"base_url":    b.baseURL,
-		"helper_url":  b.helperURL,
 		"version":     b.manifest.Version,
 		"total_bytes": b.manifest.TotalBytes,
 	})
@@ -289,7 +283,7 @@ func clientIP(r *http.Request) string {
 func (b *Bridge) originAllowed(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
-		return true // non-browser clients (mraudio, curl) omit Origin
+		return true // non-browser clients (e.g. curl) omit Origin
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" {
@@ -603,7 +597,6 @@ func (s *Session) PairInfo() sfx.AudioPairInfo {
 	return sfx.AudioPairInfo{
 		Enabled:         true,
 		PageURL:         s.bridge.baseURL,
-		HelperURL:       s.bridge.helperURL,
 		PairCode:        formatPairCode(s.pairCode),
 		SFXPackBytes:    m.TotalSFXBytes,
 		MusicPackBytes:  m.TotalMusicBytes,

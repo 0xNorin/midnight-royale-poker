@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed art.pack
 var Art []byte
+
+// Poses is the portrait animation overlay pack; go run ./cmd/packposes rebuilds it.
+//
+//go:embed poses.pack
+var Poses []byte

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.3.1-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.4.0-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
@@ -73,7 +73,7 @@ personal bests and preferences are saved locally.
 Download a build for your platform from
 **[0xnorin.app/midnight-royale](https://0xnorin.app/midnight-royale/)** —
 Windows 64-bit, Linux x86_64 and arm64, macOS Apple Silicon and Intel, each
-about 9 MB zipped. SHA-256 checksums are published alongside the archives.
+about 11 MB zipped. SHA-256 checksums are published alongside the archives.
 
 The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 or
 larger is recommended. A smaller window shows a resize hint instead of the table.
@@ -94,7 +94,7 @@ go build -o midnight-royale .
 ./midnight-royale --validate-assets   # verifies 180 scenes / 36 characters
 ```
 
-There is exactly one build: everything in this tree is 2.3.1, the free edition.
+There is exactly one build: everything in this tree is 2.4.0, the free edition.
 `terminal-ui/VERSION` is the single authoritative version source.
 
 An optional single-codebase Wish SSH server (`cmd/mrssh`) is also included in

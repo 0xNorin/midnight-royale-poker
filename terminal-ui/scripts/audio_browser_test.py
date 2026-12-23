@@ -53,7 +53,7 @@ async function runPageSession(pairCode, sharedCacheStore, useHashFragment) {
 
   const defaults = { stBytes: '0 B', stCache: '0', stAudio: '0 tracks', stEvents: '0' };
   const elements = {};
-  for (const id of ['code','connectBtn','testBtn','muteBtn','skipBtn','packInfo','connStatus','helperCmd','helperDownload','copyHelperBtn','copyLinkBtn','stBytes','stCache','stAudio','stEvents','stLatency','log']) {
+  for (const id of ['code','connectBtn','testBtn','muteBtn','skipBtn','packInfo','connStatus','copyLinkBtn','stBytes','stCache','stAudio','stEvents','stLatency','log']) {
     elements[id] = {
       id, value: '', textContent: defaults[id] || '', className: '', disabled: false, scrollTop: 0, scrollHeight: 0,
       href: '', style: {},
@@ -145,11 +145,7 @@ async function runPageSession(pairCode, sharedCacheStore, useHashFragment) {
     if (replacedUrl !== '/' || windowObj.location.hash !== '') {
       throw new Error('hash fragment was not cleared via history.replaceState: ' + replacedUrl);
     }
-    await elements.copyHelperBtn.click();
     await elements.copyLinkBtn.click();
-    if (!copiedTexts.some(t => t.includes('mraudio ') && t.includes(pairCode))) {
-      throw new Error('Copy command button did not copy mraudio command: ' + JSON.stringify(copiedTexts));
-    }
     if (!copiedTexts.some(t => t.includes('#pair=' + pairCode))) {
       throw new Error('Copy link button did not copy #pair= link: ' + JSON.stringify(copiedTexts));
     }
@@ -194,7 +190,7 @@ async function runPageSession(pairCode, sharedCacheStore, useHashFragment) {
     throw new Error('first session should download full pack: ' + JSON.stringify(s1));
   }
   const s2 = await runPageSession(pairCode2, sharedCache, false);
-  if (s2.bytesText !== '0 B' || s2.cacheHits < 11) {
+  if (s2.bytesText !== '0 B' || s2.cacheHits < 29) {
     throw new Error('second session should hit cache with 0 B downloaded: ' + JSON.stringify(s2));
   }
   console.log(JSON.stringify({ session1: s1, session2: s2 }));
@@ -226,25 +222,6 @@ def check_mrssh_deps() -> None:
     if leaked:
         raise AssertionError(f"mrssh leaked forbidden desktop audio deps: {leaked}")
     print("  [ok] mrssh audio isolation: 0 local audio / embedded Ogg dependencies")
-
-    helper_out = subprocess.check_output(
-        ["go", "list", "-deps", "./cmd/mraudio"],
-        cwd=ROOT,
-        text=True,
-    )
-    helper_deps = set(helper_out.splitlines())
-    helper_forbidden = [
-        "charm.land/wish/v2",
-        "charm.land/ssh",
-        "midnight-royale/internal/sshserver",
-        "midnight-royale/internal/ui",
-        "midnight-royale/assets",
-        "midnight-royale/assets/sound",
-    ]
-    helper_leaked = [d for d in helper_forbidden if d in helper_deps]
-    if helper_leaked:
-        raise AssertionError(f"mraudio leaked forbidden SSH/UI/asset deps: {helper_leaked}")
-    print("  [ok] mraudio isolation: 0 Wish / SSH / UI / embedded asset dependencies")
 
 
 def open_ssh_audio_code(sock: str, name: str, ssh_port: int) -> str:
@@ -285,7 +262,6 @@ def open_ssh_audio_code(sock: str, name: str, ssh_port: int) -> str:
 def main() -> int:
     mrssh_bin = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "bin" / "mrssh"
     pack_dir = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else ROOT / "bin" / "sound-pack"
-    helper_bin = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else ROOT / "bin" / "mraudio"
     if not mrssh_bin.exists():
         print(f"missing mrssh binary: {mrssh_bin}", file=sys.stderr)
         return 1
@@ -453,51 +429,6 @@ def main() -> int:
                     if e.code != 401:
                         raise
                 print("  [ok] real OpenSSH <-> audio bridge pairing, music_play SSE & disconnect revoke verified")
-
-                # 3. Real compiled mraudio helper binary against live OpenSSH + mrssh (first-run consent -> 2nd-run 0 B cache hit).
-                if helper_bin.exists():
-                    helper_cache = Path(tmp) / "mraudio-cache"
-                    code4 = open_ssh_audio_code(sock, "s4", ssh_port)
-                    hp1 = subprocess.Popen(
-                        [str(helper_bin), "-silent", "-cache-dir", str(helper_cache), f"{base}/#pair={code4}"],
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                    )
-                    assert hp1.stdin is not None
-                    hp1.stdin.write("y\n")
-                    hp1.stdin.flush()
-                    # Wait until SSH lobby shows Connected automatically, then exit SSH cleanly.
-                    for _ in range(40):
-                        time.sleep(0.1)
-                        scr = subprocess.check_output(["tmux", "-L", sock, "capture-pane", "-p", "-t", "s4"], text=True)
-                        if "Connected" in scr:
-                            break
-                    else:
-                        hp1.kill()
-                        raise AssertionError("SSH audio screen did not show Connected after mraudio paired")
-                    subprocess.run(["tmux", "-L", sock, "send-keys", "-t", "s4", "q"], check=True)
-                    h1_out, h1_err = hp1.communicate(timeout=8)
-                    if hp1.returncode != 0 or "Cached " not in h1_out or "disconnected" not in h1_out:
-                        raise AssertionError(f"mraudio run 1 failed rc={hp1.returncode}:\nOUT:\n{h1_out}\nERR:\n{h1_err}")
-
-                    # Second run: pass ONLY code (reusing saved server & local cache -> 0 B downloaded, no prompt).
-                    code5 = open_ssh_audio_code(sock, "s5", ssh_port)
-                    hp2 = subprocess.Popen(
-                        [str(helper_bin), "-silent", "-cache-dir", str(helper_cache), code5],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                    )
-                    for _ in range(40):
-                        time.sleep(0.1)
-                        scr = subprocess.check_output(["tmux", "-L", sock, "capture-pane", "-p", "-t", "s5"], text=True)
-                        if "Connected" in scr:
-                            break
-                    else:
-                        hp2.kill()
-                        raise AssertionError("SSH audio screen did not show Connected on mraudio 2nd run")
-                    subprocess.run(["tmux", "-L", sock, "send-keys", "-t", "s5", "q"], check=True)
-                    h2_out, h2_err = hp2.communicate(timeout=8)
-                    if hp2.returncode != 0 or "0 B downloaded" not in h2_out:
-                        raise AssertionError(f"mraudio run 2 cache hit failed rc={hp2.returncode}:\nOUT:\n{h2_out}\nERR:\n{h2_err}")
-                    print("  [ok] real mraudio helper E2E verified (1st run consent + cache, 2nd run 0 B cache hit + SSH revoke exit)")
             finally:
                 subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
         finally:

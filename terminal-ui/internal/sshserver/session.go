@@ -277,18 +277,16 @@ func (m *MenuModel) updateLobbyKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *MenuModel) audioLinks() (browserLink, helperCmd string) {
+func (m *MenuModel) audioBrowserLink() string {
 	if m.audio == nil {
-		return "", ""
+		return ""
 	}
 	info := m.audio.PairInfo()
-	browserLink = strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
-	helperCmd = fmt.Sprintf("mraudio %s %s", info.PageURL, info.PairCode)
-	return browserLink, helperCmd
+	return strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
 }
 
 func (m *MenuModel) copyBrowserLink() tea.Cmd {
-	link, _ := m.audioLinks()
+	link := m.audioBrowserLink()
 	if link == "" {
 		return nil
 	}
@@ -296,25 +294,15 @@ func (m *MenuModel) copyBrowserLink() tea.Cmd {
 	return tea.SetClipboard(link)
 }
 
-func (m *MenuModel) copyHelperCommand() tea.Cmd {
-	_, cmd := m.audioLinks()
-	if cmd == "" {
-		return nil
-	}
-	m.copyNotice = "Copied mraudio command — open a new terminal and paste."
-	return tea.SetClipboard(cmd)
-}
-
 func (m *MenuModel) updateAudioKey(k string) (tea.Model, tea.Cmd) {
 	// Focus order:
 	//   0: Start Midnight Royale (with audio)
 	//   1: Skip audio — play muted
 	//   2: Back to menu
-	//   3: Copy browser link   (when audio enabled)
-	//   4: Copy helper command (when audio enabled)
+	//   3: Copy browser link (when audio enabled)
 	count := 3
 	if m.audio != nil {
-		count = 5
+		count = 4
 	}
 	switch k {
 	case "esc", "b":
@@ -325,10 +313,6 @@ func (m *MenuModel) updateAudioKey(k string) (tea.Model, tea.Cmd) {
 	case "l", "L":
 		if m.audio != nil {
 			return m, m.copyBrowserLink()
-		}
-	case "c", "C":
-		if m.audio != nil {
-			return m, m.copyHelperCommand()
 		}
 	case "up", "k", "shift+tab":
 		m.audioFocus = (m.audioFocus + count - 1) % count
@@ -345,17 +329,12 @@ func (m *MenuModel) updateAudioKey(k string) (tea.Model, tea.Cmd) {
 			m.copyNotice = ""
 		case 3:
 			return m, m.copyBrowserLink()
-		case 4:
-			return m, m.copyHelperCommand()
 		}
 	}
 	return m, nil
 }
 
-const (
-	copyLinkLabel = " [ Copy link (L) ] "
-	copyCmdLabel  = " [ Copy cmd (C) ] "
-)
+const copyLinkLabel = " [ Copy link (L) ] "
 
 func copyButtonX(bx, boxW int) int {
 	return bx + max(4, boxW-len(copyLinkLabel)-4)
@@ -402,10 +381,6 @@ func (m *MenuModel) updateMenuClick(x, y int) (tea.Model, tea.Cmd) {
 			if y == by+8 && x >= btnX && x < btnX+len(copyLinkLabel) {
 				m.audioFocus = 3
 				return m, m.copyBrowserLink()
-			}
-			if y == by+11 && x >= btnX && x < btnX+len(copyCmdLabel) {
-				m.audioFocus = 4
-				return m, m.copyHelperCommand()
 			}
 		}
 		for i := range 3 {
@@ -512,7 +487,7 @@ func (m *MenuModel) renderMenu() string {
 			if m.audio.Connected() {
 				audioLabel = "2. Optional local audio (Connected)"
 			} else {
-				audioLabel = "2. Optional local audio (Browser or Helper)"
+				audioLabel = "2. Optional local audio (Browser)"
 			}
 		}
 		items := []string{
@@ -534,7 +509,7 @@ func (m *MenuModel) renderMenu() string {
 			}
 			putText(bx+4, by+7+i*2, line, fg, b, i == m.focus)
 		}
-		audioNote := "SSH is text-only: play muted, or pick Browser / Helper in option 2."
+		audioNote := "SSH is text-only: play muted, or enable Browser audio in option 2."
 		if m.audio == nil {
 			audioNote = "Audio bridge is off on this server — play directly with sound off."
 		}
@@ -565,26 +540,19 @@ func (m *MenuModel) renderMenu() string {
 			btnX := copyButtonX(bx, boxW)
 			maxLeft := max(10, btnX-(bx+4)-2)
 
-			putText(bx+4, by+8, clipText("1. Browser (zero install, keep tab open):", maxLeft), text, panel, true)
+			sizeMB := float64(info.TotalPackBytes) / 1_000_000
+			if sizeMB <= 0 {
+				sizeMB = 1.5
+			}
+			putText(bx+4, by+8, clipText(fmt.Sprintf("Browser audio (zero install, ~%.1f MB cached once):", sizeMB), maxLeft), text, panel, true)
 			linkFg, linkBG := accent, panel
 			if m.audioFocus == 3 {
 				linkFg, linkBG = bg, accent
 			}
 			putText(btnX, by+8, copyLinkLabel, linkFg, linkBG, true)
-			browserLink, helperCmd := m.audioLinks()
-			putStyled(bx+7, by+9, clipText(browserLink, boxW-10), accent, panel, cell.Underline)
-
-			sizeMB := float64(info.TotalPackBytes) / 1_000_000
-			if sizeMB <= 0 {
-				sizeMB = 1.1
-			}
-			putText(bx+4, by+11, clipText(fmt.Sprintf("2. Terminal helper (no browser, ~%.1f MB):", sizeMB), maxLeft), text, panel, true)
-			cmdFg, cmdBG := accent, panel
-			if m.audioFocus == 4 {
-				cmdFg, cmdBG = bg, accent
-			}
-			putText(btnX, by+11, copyCmdLabel, cmdFg, cmdBG, true)
-			putText(bx+7, by+12, clipText(helperCmd, boxW-10), muted, panel, false)
+			browserLink := m.audioBrowserLink()
+			putStyled(bx+4, by+9, clipText(browserLink, boxW-8), accent, panel, cell.Underline)
+			putText(bx+4, by+11, clipText("Keep the browser tab open while playing. No game state leaves SSH.", boxW-8), muted, panel, false)
 		}
 		choices := []string{
 			"Start Midnight Royale (with audio)",
@@ -603,9 +571,9 @@ func (m *MenuModel) renderMenu() string {
 		if m.copyNotice != "" {
 			putText(bx+4, by+19, clipText(m.copyNotice, boxW-8), good, panel, true)
 		}
-		hint := "Up/Down: Choose · L/C: Copy link/cmd · Enter: Select · Esc: Back"
+		hint := "Up/Down: Choose · L: Copy link · Enter: Select · Esc: Back"
 		if len(hint) > boxW-4 {
-			hint = "L/C: Copy · Enter: Select · Esc: Back"
+			hint = "L: Copy link · Enter: Select · Esc: Back"
 		}
 		if len(hint) <= boxW-4 {
 			putText(bx+max(2, (boxW-len(hint))/2), by+boxH-2, hint, muted, panel, false)
@@ -618,8 +586,8 @@ func (m *MenuModel) renderMenu() string {
 			"All 36 opponents, 3 collections, and 180 scenes — in-memory SSH session.",
 			"",
 			"Audio over SSH (optional — gameplay works muted by default):",
-			"  1. Browser — zero install; open link in option 2 & click Enable.",
-			"  2. Helper  — run `mraudio`; terminal-only, caches ~1.1 MB once.",
+			"  Browser audio — zero install; open link in option 2 & click Enable.",
+			"  Caches ~1.5 MB locally once. For offline audio, install desktop build.",
 			"",
 			"Terminal: 100 x 35 min (104 x 40+ TrueColor recommended).",
 			"Controls: Arrows/Tab navigate · Enter confirm · Space cards",

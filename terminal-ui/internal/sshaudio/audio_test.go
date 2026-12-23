@@ -605,11 +605,16 @@ func TestEndToEndSSHAudioLatencyAndMenuIntegration(t *testing.T) {
 	if resp.Header.Get("Content-Security-Policy") == "" {
 		t.Fatal("missing CSP header on audio receiver page")
 	}
-	// Verify both audio paths (Browser + mraudio helper) and #pair= fragment support.
+	// Verify Browser-only audio path and #pair= fragment support (no Terminal helper / mraudio).
 	page := string(body)
-	for _, want := range []string{"1. Browser", "2. Terminal helper", "mraudio", "consumeHashPairCode", "history.replaceState", "copyHelperBtn", "copyLinkBtn"} {
+	for _, want := range []string{"Browser audio", "consumeHashPairCode", "history.replaceState", "copyLinkBtn"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page.html missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"Terminal helper", "mraudio", "copyHelperBtn"} {
+		if strings.Contains(page, forbidden) {
+			t.Fatalf("page.html should not contain removed helper UI %q", forbidden)
 		}
 	}
 }
@@ -627,7 +632,6 @@ func TestBridgeOptionsPublicHelperInfoAndLoadCachedTracks(t *testing.T) {
 
 	bridge, err := StartBridgeWithOptions("127.0.0.1:0", packDir, BridgeOptions{
 		PublicURL: "https://play.example.com/audio",
-		HelperURL: "https://play.example.com/downloads/mraudio",
 	})
 	if err != nil {
 		t.Fatalf("StartBridgeWithOptions: %v", err)
@@ -640,7 +644,7 @@ func TestBridgeOptionsPublicHelperInfoAndLoadCachedTracks(t *testing.T) {
 	sess := bridge.NewSession()
 	defer sess.Close()
 	info := sess.PairInfo()
-	if info.PageURL != "https://play.example.com/audio/" || info.HelperURL != "https://play.example.com/downloads/mraudio" {
+	if info.PageURL != "https://play.example.com/audio/" {
 		t.Fatalf("unexpected PairInfo: %+v", info)
 	}
 
@@ -655,7 +659,7 @@ func TestBridgeOptionsPublicHelperInfoAndLoadCachedTracks(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&apiInfo); err != nil {
 		t.Fatal(err)
 	}
-	if apiInfo["base_url"] != "https://play.example.com/audio/" || apiInfo["helper_url"] != "https://play.example.com/downloads/mraudio" {
+	if apiInfo["base_url"] != "https://play.example.com/audio/" {
 		t.Fatalf("unexpected /api/info payload: %+v", apiInfo)
 	}
 
@@ -689,7 +693,6 @@ func TestPublicBridgeIsolationOriginAndSecureCookie(t *testing.T) {
 	packDir, _ := buildTestPack(t)
 	bridge, err := StartBridgeWithOptions("127.0.0.1:0", packDir, BridgeOptions{
 		PublicURL: "https://play.example.com/",
-		HelperURL: "https://play.example.com/downloads/",
 	})
 	if err != nil {
 		t.Fatalf("StartBridgeWithOptions: %v", err)
@@ -760,5 +763,53 @@ func TestPublicBridgeIsolationOriginAndSecureCookie(t *testing.T) {
 	}
 	if !foundSecure {
 		t.Fatalf("missing %s cookie in pair response", sessionCookieName)
+	}
+}
+
+func TestGiggleSoundPackAndSinglePlayEvent(t *testing.T) {
+	t.Parallel()
+	packDir, manifest := buildTestPack(t)
+	if len(sfx.Giggles) != 18 {
+		t.Fatalf("len(sfx.Giggles) = %d, want 18", len(sfx.Giggles))
+	}
+	inManifest := map[string]bool{}
+	for _, tr := range manifest.SFX {
+		inManifest[tr.ID] = true
+	}
+	for _, id := range sfx.Giggles {
+		if !AllowedID(id) {
+			t.Fatalf("AllowedID(%q) = false", id)
+		}
+		if !inManifest[id] {
+			t.Fatalf("sound pack missing giggle %q", id)
+		}
+	}
+
+	bridge, err := StartBridge("127.0.0.1:0", packDir)
+	if err != nil {
+		t.Fatalf("StartBridge: %v", err)
+	}
+	defer bridge.Shutdown(context.Background())
+
+	sess := bridge.NewSession().(*Session)
+	defer sess.Close()
+	sess.SetEnabled(true)
+	// Drain the initial enable sync event before testing playback.
+	<-sess.queue
+
+	// Playing one giggle enqueues exactly one play event carrying only the ID.
+	sess.Play(sfx.Giggles[7])
+	select {
+	case ev := <-sess.queue:
+		if ev.Type != "play" || ev.ID != sfx.Giggles[7] {
+			t.Fatalf("unexpected giggle event: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing giggle play event")
+	}
+	select {
+	case extra := <-sess.queue:
+		t.Fatalf("unexpected extra event after single giggle: %+v", extra)
+	default:
 	}
 }

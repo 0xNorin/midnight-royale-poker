@@ -30,7 +30,6 @@ ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "mkdir -p '$REMOTE_STAGE'"
 scp -i "$KEY" -P "$PORT" -o BatchMode=yes \
   "$DIST/SHA256SUMS" \
   "$DIST/midnight-royale-ssh-${VERSION}-linux-amd64.zip" \
-  "$DIST"/midnight-royale-mraudio-"${VERSION}"-*.zip \
   "${USER}@${HOST}:${REMOTE_STAGE}/"
 
 echo "=== Running atomic verified update on VPS ==="

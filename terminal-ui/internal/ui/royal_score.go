@@ -129,6 +129,21 @@ func (m *Model) collectionCompletionBase() string {
 	return strings.TrimPrefix(name, "The ")
 }
 
+func (m *Model) victoryPlaqueRect() (x, y, w, h int) {
+	label := "ROYAL SCORE"
+	value := num(m.thisRunScore)
+	inner := max(ansi.StringWidth(label), ansi.StringWidth(value))
+	const pad = 2
+	w = inner + 2*pad + 2
+	h = 4
+	x = (m.W - w) / 2
+	y = m.geometry().ArtY + m.geometry().ArtH - 5
+	if y < 2 {
+		y = 2
+	}
+	return x, y, w, h
+}
+
 // victoryPlaque draws the small nameplate on the victory image showing the
 // completed run's Royal Score. It is a discreet framed sign overlaid on the
 // portrait, visible even after the victory dialog is dismissed.
@@ -137,12 +152,7 @@ func (m *Model) victoryPlaque(c *Canvas, t Theme) {
 	value := num(m.thisRunScore)
 	inner := max(ansi.StringWidth(label), ansi.StringWidth(value))
 	const pad = 2
-	w := inner + 2*pad + 2
-	x := (m.W - w) / 2
-	y := m.geometry().ArtY + m.geometry().ArtH - 5
-	if y < 2 {
-		y = 2
-	}
+	x, y, w, _ := m.victoryPlaqueRect()
 	horiz := m.sym("─", "-")
 	top := m.sym("╭", "+") + strings.Repeat(horiz, w-2) + m.sym("╮", "+")
 	bot := m.sym("╰", "+") + strings.Repeat(horiz, w-2) + m.sym("╯", "+")
@@ -166,6 +176,24 @@ func (m *Model) victoryPlaqueRow(s string, inner, pad int, t Theme, bold bool) s
 		paint(s, color, t.BG, bold) +
 		paint(strings.Repeat(" ", pad+right), t.BG, t.BG, false) +
 		paint(m.sym("│", "|"), t.Accent, t.BG, false)
+}
+
+func (m *Model) victoryModalRect() (x, y, w, h int) {
+	w = min(80, m.W-4)
+	rowCount := 8 // header (3) + this run + best + total + blank + deductions
+	if m.runNewBest {
+		rowCount++
+	}
+	if m.runCompletedCollection {
+		rowCount += 2
+	}
+	if m.HasPendingMilestoneSave() {
+		rowCount += 2
+	}
+	items := m.victoryItems()
+	h = 2 + 1 + rowCount + 1 + len(items) + 1
+	x, y = (m.W-w)/2, (m.H-h)/2
+	return x, y, w, h
 }
 
 // victoryModal renders the victory dialog with the run's Royal Score, the

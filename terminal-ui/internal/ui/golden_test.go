@@ -39,7 +39,16 @@ var updateGolden = flag.Bool("update", false, "rewrite testdata/golden.txt")
 
 const goldenPath = "testdata/golden.txt"
 
-var shippedAssets = sync.OnceValues(func() (*Assets, error) { return LoadAssets(assets.Art) })
+var shippedAssets = sync.OnceValues(func() (*Assets, error) {
+	a, err := LoadAssets(assets.Art)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.LoadPoses(assets.Poses); err != nil {
+		return nil, err
+	}
+	return a, nil
+})
 
 func init() { Version = "2.1.1" } // golden frames must survive a version bump
 

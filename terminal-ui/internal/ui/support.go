@@ -44,17 +44,12 @@ func (m *Model) settingsItems() []settingItem {
 			state = "Connected"
 		}
 		browserLink := strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
-		helperCmd := fmt.Sprintf("mraudio %s %s", info.PageURL, info.PairCode)
 		browserDesc := fmt.Sprintf("%s  (%s)", browserLink, state)
-		helperDesc := fmt.Sprintf("%s  (paste in a new terminal)", helperCmd)
 		if m.sshAudioCopyNotice == "browser" {
 			browserDesc = "Copied browser link to clipboard! Paste in Chrome/Firefox."
-		} else if m.sshAudioCopyNotice == "helper" {
-			helperDesc = "Copied mraudio command to clipboard! Paste in a new terminal."
 		}
 		items = append(items,
 			settingItem{id: "ssh-copy-browser", label: "Copy SSH browser audio link", description: browserDesc},
-			settingItem{id: "ssh-copy-helper", label: "Copy SSH terminal helper command", description: helperDesc},
 		)
 	}
 	return items
@@ -65,6 +60,7 @@ func (m *Model) activateSetting(id string) {
 	case "reduced-motion":
 		m.Config.ReducedMotion = !m.Config.ReducedMotion
 		if m.Config.ReducedMotion {
+			m.resetPortraitToStatic()
 			if m.DrawerOpen {
 				m.Reveal = m.geometry().DrawerH
 			} else {
@@ -84,11 +80,6 @@ func (m *Model) activateSetting(id string) {
 		if _, info, ok := m.sshAudioSession(); ok {
 			m.pendingClipboard = strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
 			m.sshAudioCopyNotice = "browser"
-		}
-	case "ssh-copy-helper":
-		if _, info, ok := m.sshAudioSession(); ok {
-			m.pendingClipboard = fmt.Sprintf("mraudio %s %s", info.PageURL, info.PairCode)
-			m.sshAudioCopyNotice = "helper"
 		}
 	}
 }

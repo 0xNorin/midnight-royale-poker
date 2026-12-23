@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"midnight-royale/internal/cell"
 	"midnight-royale/internal/game"
@@ -68,6 +69,7 @@ func describeScore(s game.Score) string {
 // SFX events even though hosted sessions force SoundEffects off and have no
 // Audio engine.
 func (m *Model) sfx(name string) {
+	m.recordMajorCueSFX(name)
 	if m.sfxListener != nil {
 		m.sfxListener(name)
 	}
@@ -93,6 +95,7 @@ func (m *Model) SetSFXListener(fn func(name string)) {
 // clearShowdown drops any active result-inspection state and stops the shuffle.
 func (m *Model) clearShowdown() {
 	m.Showdown = nil
+	m.cardShuffleUntil = time.Time{}
 	if m.Audio != nil {
 		m.Audio.Stop(sfx.CardShuffle)
 	}

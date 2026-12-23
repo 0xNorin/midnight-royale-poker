@@ -4,7 +4,7 @@ Clean, minimal, hardened single-purpose Linux deployment for `play.0xnorin.app`:
 
 - **Port 22 (`mrssh`)**: Serves the full Midnight Royale game over SSH (up to 256 concurrent sessions, `CAP_NET_BIND_SERVICE` as unprivileged locked user `mrssh`, read-only systemd sandbox, persistent Ed25519 host key in `/etc/midnight-royale/host_ed25519`).
 - **Port 2222 (`sshd`)**: Key-only admin SSH (`ubuntu` only, `PasswordAuthentication no`, `fail2ban` protected).
-- **Ports 80/443 (`caddy`)**: Automatic Let's Encrypt HTTPS + zero-buffering SSE reverse proxy to `mrssh`'s loopback audio bridge (`127.0.0.1:22223`), optional loopback Profile & High Scores HTTP API (`127.0.0.1:22224`: `/api/profile/*`, `/api/highscores*`, `/highscores`), and static `mraudio` helper downloads at `/downloads/`.
+- **Ports 80/443 (`caddy`)**: Automatic Let's Encrypt HTTPS + zero-buffering SSE reverse proxy to `mrssh`'s loopback audio bridge (`127.0.0.1:22223`) and optional loopback Profile & High Scores HTTP API (`127.0.0.1:22224`: `/api/profile/*`, `/api/highscores*`, `/highscores`).
 - **Automation**:
   - `unattended-upgrades`: automatic OS security & Caddy updates (with unattended 04:00 UTC reboot when needed).
   - `mr-healthcheck.timer`: verifies SSH banner on `:22` and audio bridge `/api/info` every 2 minutes, auto-restarting `mrssh` on failure.

@@ -165,6 +165,9 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if e = a.LoadPoses(assets.Poses); e != nil {
+		return e
+	}
 	dataNamespace := appdata.Production
 	if c.Dev || c.Demo {
 		dataNamespace = appdata.Development

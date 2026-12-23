@@ -20,8 +20,15 @@ const (
 	Music = "intro-music"
 )
 
+// Giggles lists the shared pool of optional portrait transition laugh cues.
+var Giggles = []string{
+	"giggle-001", "giggle-002", "giggle-003", "giggle-004", "giggle-005", "giggle-006",
+	"giggle-007", "giggle-008", "giggle-009", "giggle-010", "giggle-011", "giggle-012",
+	"giggle-013", "giggle-014", "giggle-015", "giggle-016", "giggle-017", "giggle-018",
+}
+
 // Names lists every sound effect.
-var Names = []string{CardPlace, CardShuffle, CardSlide, ChipLay, Blip, Lost, TurnWin, NewGameStart, Win, Pause}
+var Names = append([]string{CardPlace, CardShuffle, CardSlide, ChipLay, Blip, Lost, TurnWin, NewGameStart, Win, Pause}, Giggles...)
 
 // Player plays sounds without ever blocking the game.
 type Player interface {
@@ -37,7 +44,6 @@ type Player interface {
 type AudioPairInfo struct {
 	Enabled         bool
 	PageURL         string
-	HelperURL       string
 	PairCode        string
 	SFXPackBytes    int64
 	MusicPackBytes  int64

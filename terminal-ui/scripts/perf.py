@@ -31,9 +31,11 @@ import zlib
 # for something the player can see or hear.
 # v2.3.0 raised binary/compressed budgets for Go stdlib net/http + crypto/tls
 # supporting automatic desktop profile & high-score sync (~+3.2 MB raw / +1.3 MB compressed).
+# Portrait animations (180 scenes, ~1.15 MB packed) and 18 stereo giggle SFX
+# (~0.35 MB Ogg Vorbis) add ~+1.58 MB raw / +1.45 MB compressed.
 BUDGETS = {
-    "binary (kB)": 16_500,
-    "compressed (kB)": 10_500,
+    "binary (kB)": 18_000,
+    "compressed (kB)": 12_000,
     "first frame (ms)": 250,
     "complete title (ms)": 350,
     "interactive (ms)": 500,

@@ -3,10 +3,9 @@
 # dist/open/v<VERSION>/:
 #   - 5 desktop zips:  midnight-royale-<ver>-<os>-<arch>.zip
 #   - 5 SSH zips:      midnight-royale-ssh-<ver>-<os>-<arch>.zip (mrssh + sound-pack + SSH.md)
-#   - 5 helper zips:   midnight-royale-mraudio-<ver>-<os>-<arch>.zip (mraudio)
 #   - BUILD-INFO.txt and SHA256SUMS covering every zip archive.
 set -euo pipefail
-export PATH="$PATH:$HOME/.local/opt/go/bin:$HOME/go/bin:/usr/local/go/bin:$HOME/.local/bin"
+export PATH="${PATH:+$PATH:}$HOME/.local/opt/go/bin:$HOME/go/bin:/usr/local/go/bin:$HOME/.local/bin:/usr/bin:/bin"
 cd "$(dirname "$0")/.."
 
 VERSION="$(tr -d '\r\n' < VERSION)"
@@ -73,31 +72,6 @@ for target in $targets; do
   if [ "$os" = "linux" ] && [ "$arch" = "amd64" ]; then
     "$dir/$bin" -validate-assets >/dev/null
     SSH_INFO="$("$dir/$bin" -build-info)"
-  fi
-  ( cd "$OUT" && zip -qr "${pkg}.zip" "$pkg" )
-  echo "  -> $OUT/${pkg}.zip"
-done
-
-echo "=== Building SSH terminal audio helper (mraudio) bundles (v${VERSION}) ==="
-for target in $targets; do
-  os="${target%/*}"
-  arch="${target#*/}"
-  name="${os}-${arch}"
-  pkg="midnight-royale-mraudio-${VERSION}-${name}"
-  dir="$OUT/$pkg"
-  mkdir -p "$dir"
-  bin="mraudio"
-  if [ "$os" = "windows" ]; then bin="mraudio.exe"; fi
-  echo "building mraudio $name"
-  GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath \
-    -ldflags "$LDFLAGS" -o "$dir/$bin" ./cmd/mraudio
-  cp LICENSE THIRD-PARTY-NOTICES.txt "$dir/"
-  if [ "$os" = "linux" ] && [ "$arch" = "amd64" ]; then
-    ver_out="$("$dir/$bin" -version)"
-    case "$ver_out" in
-      *"$VERSION"*) ;;
-      *) echo "ERROR: mraudio -version mismatch: $ver_out" >&2; exit 1 ;;
-    esac
   fi
   ( cd "$OUT" && zip -qr "${pkg}.zip" "$pkg" )
   echo "  -> $OUT/${pkg}.zip"

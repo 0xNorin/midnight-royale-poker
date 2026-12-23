@@ -6,9 +6,8 @@ BUILT := $(shell date -u +%Y%m%dT%H%M%SZ)
 LDFLAGS := -s -w -X midnight-royale/internal/buildinfo.Version=$(VERSION) -X midnight-royale/internal/buildinfo.Commit=$(COMMIT) -X midnight-royale/internal/buildinfo.Built=$(BUILT)
 BIN := bin/midnight-royale
 SSH_BIN := bin/mrssh
-AUDIO_HELPER_BIN := bin/mraudio
 
-.PHONY: check lint test build ssh-build audio-helper-build build-all ssh-local ssh-local-audio sound-pack ssh-test ssh-load audio-test parity smoke perf bench wire cross portable art golden release-open
+.PHONY: check lint test build ssh-build build-all ssh-local ssh-local-audio sound-pack ssh-test ssh-load audio-test parity smoke perf bench wire cross portable art poses golden release-open
 
 check: lint test portable smoke perf
 
@@ -22,7 +21,7 @@ test:
 # The artwork must unpack to the same pixels on processors that fuse
 # multiply and add, such as Apple Silicon. GOAMD64=v3 does so on a PC as well.
 portable:
-	GOAMD64=v3 go test ./internal/art ./internal/ui -run 'Pack|Golden'
+	GOAMD64=v3 go test ./internal/art ./internal/poseanim ./internal/ui -run 'Pack|Golden'
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) .
@@ -30,10 +29,7 @@ build:
 ssh-build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(SSH_BIN) ./cmd/mrssh
 
-audio-helper-build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(AUDIO_HELPER_BIN) ./cmd/mraudio
-
-build-all: build ssh-build audio-helper-build
+build-all: build ssh-build
 
 SSH_LISTEN ?= 127.0.0.1:22222
 SSH_AUDIO_LISTEN ?= 127.0.0.1:22223
@@ -53,9 +49,9 @@ ssh-local-audio: ssh-build sound-pack
 	@echo "Connect: ssh -p $$(echo $(SSH_LISTEN) | awk -F: '{print $$NF}') 127.0.0.1"
 	$(SSH_BIN) -listen $(SSH_LISTEN) -host-key $(SSH_HOST_KEY) -audio-listen $(SSH_AUDIO_LISTEN) -sound-pack-dir $(SOUND_PACK_DIR)
 
-audio-test: ssh-build audio-helper-build sound-pack
-	go test -count=1 -v ./internal/sshaudio ./cmd/mraudio
-	python3 scripts/audio_browser_test.py $(SSH_BIN) $(SOUND_PACK_DIR) $(AUDIO_HELPER_BIN)
+audio-test: ssh-build sound-pack
+	go test -count=1 -v ./internal/sshaudio
+	python3 scripts/audio_browser_test.py $(SSH_BIN) $(SOUND_PACK_DIR)
 
 ssh-test: ssh-build
 	go test -count=1 -v ./internal/sshserver -run 'TestTrueColor|TestSecurity|TestMenuAndRealSSH|TestHealthcheck|TestConfig'
@@ -90,11 +86,15 @@ cross: cross-windows-amd64 cross-linux-amd64 cross-linux-arm64 cross-darwin-amd6
 
 cross-%:
 	GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o /dev/null .
-	GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o /dev/null ./cmd/mraudio
+	GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o /dev/null ./cmd/mrssh
 
 # Rebuild assets/art.pack from ../players/terminal-artwork.
 art:
 	go run ./cmd/packart
+
+# Rebuild assets/poses.pack from lab/poses/*/pack.
+poses:
+	go run ./cmd/packposes
 
 # Accept the current screens as correct. Look at the diff before committing.
 golden:

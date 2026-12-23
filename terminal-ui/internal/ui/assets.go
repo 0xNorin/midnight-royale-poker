@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"midnight-royale/internal/art"
+	"midnight-royale/internal/poseanim"
 )
 
 // Picture sizes in terminal cells.
@@ -51,7 +52,32 @@ func LoadAssets(artPack []byte) (*Assets, error) {
 	return a, nil
 }
 
-// Validate unpacks every picture and compares it with its checksum.
+// LoadPoses indexes the portrait animation overlay pack and attaches it to a.
+// Scene payloads unpack lazily on first gameplay use; Validate checks them all.
+func (a *Assets) LoadPoses(posePack []byte) error {
+	pack, err := poseanim.Open(posePack)
+	if err != nil {
+		return err
+	}
+	for _, c := range ShippedCharacters() {
+		for stage := 1; stage <= 5; stage++ {
+			key := artKey(c.ID, stage)
+			mode := poseanim.ModePortrait
+			if stage == 5 {
+				mode = poseanim.ModeFinal
+			}
+			if pack.Scene(key, string(c.Collection), mode) == nil {
+				return fmt.Errorf("pose pack: %s (%s, %s) is missing", key, c.Collection, mode)
+			}
+		}
+	}
+	a.Poses = pack
+	return nil
+}
+
+// Validate unpacks every picture and compares it with its checksum. If portrait
+// animation overlays are loaded, every shipped scene is decoded and verified
+// against its base artwork as well.
 func (a *Assets) Validate() error {
 	pictures := []*art.Art{a.Intro}
 	for _, group := range []map[string]*art.Art{a.Art, a.Faces, a.Collections} {
@@ -77,6 +103,49 @@ func (a *Assets) Validate() error {
 	var failed error
 	for range pictures {
 		failed = errors.Join(failed, <-errs)
+	}
+	if failed != nil || a.Poses == nil {
+		return failed
+	}
+
+	type poseJob struct {
+		scene *poseanim.Scene
+		base  *art.Art
+	}
+	var jobs []poseJob
+	for _, c := range ShippedCharacters() {
+		for stage := 1; stage <= 5; stage++ {
+			key := artKey(c.ID, stage)
+			mode := poseanim.ModePortrait
+			if stage == 5 {
+				mode = poseanim.ModeFinal
+			}
+			sc := a.Poses.Scene(key, string(c.Collection), mode)
+			if sc == nil {
+				failed = errors.Join(failed, fmt.Errorf("pose pack: missing %s (%s, %s)", key, c.Collection, mode))
+				continue
+			}
+			jobs = append(jobs, poseJob{scene: sc, base: a.Art[key]})
+		}
+	}
+	poseErrs := make(chan error)
+	poseNext := make(chan poseJob)
+	for range runtime.GOMAXPROCS(0) {
+		go func() {
+			for j := range poseNext {
+				_, err := j.scene.Decode(j.base)
+				poseErrs <- err
+			}
+		}()
+	}
+	go func() {
+		for _, j := range jobs {
+			poseNext <- j
+		}
+		close(poseNext)
+	}()
+	for range jobs {
+		failed = errors.Join(failed, <-poseErrs)
 	}
 	return failed
 }

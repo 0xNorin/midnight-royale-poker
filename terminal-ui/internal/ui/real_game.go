@@ -122,6 +122,8 @@ func (m *Model) startRealMatch() error {
 // selection are deliberately left untouched.
 func (m *Model) abandonRun() {
 	m.cancelOpponent()
+	m.portraitAnim.giggleVisitGen++
+	m.resetPortraitAnim()
 	m.resetRunScore()
 	m.clearRunBinding()
 	m.Game = nil

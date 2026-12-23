@@ -26,7 +26,14 @@ import (
 )
 
 var sharedTestAssets = sync.OnceValues(func() (*ui.Assets, error) {
-	return ui.LoadAssets(assets.Art)
+	a, err := ui.LoadAssets(assets.Art)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.LoadPoses(assets.Poses); err != nil {
+		return nil, err
+	}
+	return a, nil
 })
 
 func mustTestAssets(tb testing.TB) *ui.Assets {
@@ -566,38 +573,45 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 	_, _ = menu.Update(tea.WindowSizeMsg{Width: 104, Height: 40})
 	bx, by, _, _ := menuBoxGeometry(104, 40)
 
-	// Mouse click on "3. About & controls" (row by+7+2*2) -> opens About with both audio options; click returns to lobby.
+	// Mouse click on "3. About & controls" (row by+7+2*2) -> opens About with Browser audio only; click returns to lobby.
 	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 11, Button: tea.MouseLeft})
 	if menu.view != viewAbout {
 		t.Fatalf("mouse click About -> view=%v want viewAbout", menu.view)
 	}
 	aboutView := menu.View().Content
-	for _, want := range []string{"Browser", "mraudio"} {
-		if !strings.Contains(aboutView, want) {
-			t.Fatalf("viewAbout missing %q", want)
-		}
+	if !strings.Contains(aboutView, "Browser audio") {
+		t.Fatalf("viewAbout missing Browser audio")
+	}
+	if strings.Contains(aboutView, "mraudio") || strings.Contains(aboutView, "Helper") {
+		t.Fatalf("viewAbout should not mention removed terminal helper")
 	}
 	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 11, Button: tea.MouseLeft})
 	if menu.view != viewLobby {
 		t.Fatalf("mouse click in About -> view=%v want viewLobby", menu.view)
 	}
 
-	// Mouse click on "2. Optional local audio" -> viewAudio shows both Browser (#pair=), Helper (mraudio), and Copy buttons.
+	// Mouse click on "2. Optional local audio" -> viewAudio shows Browser (#pair=) and Copy link button only.
 	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 9, Button: tea.MouseLeft})
 	if menu.view != viewAudio {
 		t.Fatalf("mouse click Audio -> view=%v want viewAudio", menu.view)
 	}
 	audioView := menu.View().Content
-	for _, want := range []string{"1. Browser", "#pair=ABCD-EFGH", "2. Terminal helper", "mraudio http://127.0.0.1:22223/ ABCD-EFGH", "Copy link", "Copy cmd"} {
+	for _, want := range []string{"Browser audio", "#pair=ABCD-EFGH", "Copy link"} {
 		if !strings.Contains(audioView, want) {
 			t.Fatalf("viewAudio missing %q", want)
 		}
 	}
-	// Keyboard shortcut 'c' copies mraudio command via OSC 52; mouse click on [ Copy link (L) ] copies browser link.
-	_, cmdCopyCmd := menu.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Text: "c"}))
-	if cmdCopyCmd == nil || !strings.Contains(menu.copyNotice, "Copied mraudio command") {
-		t.Fatalf("key 'c' copy helper failed: cmd=%v notice=%q", cmdCopyCmd != nil, menu.copyNotice)
+	for _, forbidden := range []string{"Terminal helper", "mraudio", "Copy cmd"} {
+		if strings.Contains(audioView, forbidden) {
+			t.Fatalf("viewAudio should not contain removed helper text %q", forbidden)
+		}
 	}
+	// Keyboard shortcut 'l' copies browser link via OSC 52; mouse click on [ Copy link (L) ] also copies browser link.
+	_, keyCopyCmd := menu.Update(tea.KeyPressMsg(tea.Key{Code: 'l', Text: "l"}))
+	if keyCopyCmd == nil || !strings.Contains(menu.copyNotice, "Copied browser link") {
+		t.Fatalf("key 'l' copy link failed: cmd=%v notice=%q", keyCopyCmd != nil, menu.copyNotice)
+	}
+	menu.copyNotice = ""
 	_, _, boxW, _ := menuBoxGeometry(104, 40)
 	btnX := copyButtonX(bx, boxW)
 	_, cmdCopyLink := menu.Update(tea.MouseClickMsg{X: btnX + 2, Y: by + 8, Button: tea.MouseLeft})
@@ -636,7 +650,7 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 		t.Fatalf("plain Enter on 18+ screen over SSH failed: screen=%q", menu.game.Screen)
 	}
 
-	// Enter opponent select, then press 'o' to open Settings with both SSH audio Copy rows.
+	// Enter opponent select, then press 'o' to open Settings with SSH browser audio Copy row (no terminal helper row).
 	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	if menu.game.Screen != "select" {
 		t.Fatalf("expected select screen, got %q", menu.game.Screen)
@@ -646,18 +660,19 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 		t.Fatalf("expected settings screen, got %q", menu.game.Screen)
 	}
 	settingsView := menu.View().Content
-	for _, want := range []string{"Copy SSH browser audio link", "Copy SSH terminal helper command"} {
-		if !strings.Contains(settingsView, want) {
-			t.Fatalf("in-game SSH Settings missing %q", want)
-		}
+	if !strings.Contains(settingsView, "Copy SSH browser audio link") {
+		t.Fatalf("in-game SSH Settings missing Copy SSH browser audio link")
 	}
-	// Move down 5 rows (0->1->2->3->4 browser, ->5 helper) and activate helper copy.
-	for range 5 {
+	if strings.Contains(settingsView, "Copy SSH terminal helper command") {
+		t.Fatalf("in-game SSH Settings should not contain removed terminal helper row")
+	}
+	// Move down 4 rows (0->1->2->3->4 browser) and activate browser link copy.
+	for range 4 {
 		_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
 	}
 	_, clipCmd := menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if clipCmd == nil || !strings.Contains(menu.View().Content, "Copied mraudio command") {
-		t.Fatalf("in-game Settings Copy helper command failed: cmd=%v", clipCmd != nil)
+	if clipCmd == nil || !strings.Contains(menu.View().Content, "Copied browser link") {
+		t.Fatalf("in-game Settings Copy browser link failed: cmd=%v", clipCmd != nil)
 	}
 }
 

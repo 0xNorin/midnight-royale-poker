@@ -21,7 +21,6 @@ ExecStart=/opt/midnight-royale/current/mrssh \
   -colors truecolor \
   -audio-listen 127.0.0.1:22223 \
   -audio-public-url https://play.0xnorin.app \
-  -helper-url https://play.0xnorin.app/downloads/ \
   -sound-pack-dir /opt/midnight-royale/current/sound-pack
 
 Restart=always

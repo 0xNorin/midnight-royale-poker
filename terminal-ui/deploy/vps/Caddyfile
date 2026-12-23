@@ -10,12 +10,8 @@ play.0xnorin.app {
 		-Server
 	}
 
-	# Static mraudio terminal helper downloads + SHA256SUMS (read-only).
-	redir /downloads /downloads/ permanent
-	handle_path /downloads/* {
-		root * /opt/midnight-royale/downloads
-		file_server browse
-	}
+	# Retired mraudio helper downloads path -> redirect to Midnight Royale download page.
+	redir /downloads* https://0xnorin.app/midnight-royale/ permanent
 
 	# Private desktop-sync Profile API (Save Code via Authorization: Bearer only).
 	@profile_api path /api/profile /api/profile/*

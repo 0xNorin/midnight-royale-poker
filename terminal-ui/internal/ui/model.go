@@ -9,6 +9,7 @@ import (
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/introanim"
 	"midnight-royale/internal/opponent"
+	"midnight-royale/internal/poseanim"
 	"midnight-royale/internal/profile"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/run"
@@ -28,15 +29,16 @@ type Assets struct {
 	Faces       map[string]*art.Art
 	Intro       *art.Art
 	Collections map[string]*art.Art
+	Poses       *poseanim.Pack
 }
 
 // Clone returns a per-session shallow copy: the maps are private to the caller,
-// the artwork they point at is shared and read-only.
+// the artwork and pose packs they point at are shared and read-only.
 func (a *Assets) Clone() *Assets {
 	if a == nil {
 		return &Assets{}
 	}
-	c := &Assets{Intro: a.Intro}
+	c := &Assets{Intro: a.Intro, Poses: a.Poses}
 	if a.Art != nil {
 		c.Art = make(map[string]*art.Art, len(a.Art))
 		for k, v := range a.Art {
@@ -147,6 +149,12 @@ type Model struct {
 	openingAnimEpoch                      uint64
 	openingAnimStart                      time.Time
 	openingElapsed                        float64
+
+	portraitAnim     portraitAnimState
+	unfocused        bool
+	majorCueUntil    time.Time
+	cardShuffleUntil time.Time
+	introFadeUntil   time.Time
 
 	hoverHits          []Hit // small control-only cache from the displayed frame
 	HoverID            string
@@ -305,6 +313,9 @@ func (m *Model) resize(w, h int) {
 		m.Reveal = min(m.Reveal, m.geometry().DrawerH)
 	}
 	m.sized = true
+	if !m.fitsMinimum() {
+		m.suspendPortraitAnim()
+	}
 	m.syncTitleMusic()
 }
 func (m *Model) clamp() { m.Scroll = max(0, min(m.Scroll, max(0, 72-m.geometry().ArtH))) }
@@ -331,6 +342,9 @@ func (m *Model) openModal(name string) {
 		m.sfx(sfx.Pause)
 	}
 	m.stopOpeningAnim()
+	if name != "victory" {
+		m.suspendPortraitAnim()
+	}
 	m.clearPointer()
 	m.HeaderMenuFocus = false
 	m.Modal = name
@@ -383,6 +397,14 @@ func (m *Model) goScreen(s string) {
 	}
 	if s != m.Screen {
 		m.stopOpeningAnim()
+		if s == "settings" && m.Screen == "game" {
+			m.suspendPortraitAnim()
+		} else {
+			if m.Screen == "game" {
+				m.portraitAnim.giggleVisitGen++
+			}
+			m.resetPortraitAnim()
+		}
 	}
 	m.clearPointer()
 	if s != "game" {
@@ -454,6 +476,9 @@ func (m *Model) startIntroMusic() {
 
 func (m *Model) fadeIntroMusic() {
 	m.titleMusicOn = false
+	if m.SoundEffects || m.sfxListener != nil {
+		m.introFadeUntil = m.now().Add(introMusicFade)
+	}
 	if m.musicHook != nil {
 		m.musicHook("fade")
 	}
@@ -463,6 +488,7 @@ func (m *Model) fadeIntroMusic() {
 }
 
 func (m *Model) stopIntroMusic() {
+	m.introFadeUntil = time.Time{}
 	if m.musicHook != nil {
 		m.musicHook("stop")
 	}
@@ -1220,7 +1246,7 @@ func (m *Model) settingsKey(k string) {
 			return
 		}
 		id := items[m.Setting].id
-		if (k == "left" || k == "right") && (id == "ssh-copy-browser" || id == "ssh-copy-helper") {
+		if (k == "left" || k == "right") && id == "ssh-copy-browser" {
 			return
 		}
 		m.activateSetting(id)
@@ -1430,6 +1456,7 @@ func (m *Model) Close() {
 		return
 	}
 	m.stopOpeningAnim()
+	m.stopPortraitAnim()
 	m.cancelOpponent()
 	m.hs.gen++
 	m.hs.pendingCmd = nil
@@ -1464,6 +1491,9 @@ func (m *Model) commands() tea.Cmd {
 		cmds = append(cmds, cmd)
 	}
 	if cmd := m.openingAnimCommand(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if cmd := m.portraitAnimCommand(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
 	target := 0
@@ -1560,8 +1590,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mouseMotion(v.Mouse())
 		return m, nil // hover changes only paint; never schedule game/network work
 	case tea.BlurMsg:
+		m.unfocused = true
+		m.suspendPortraitAnim()
 		m.clearPointer()
 		m.clearProfileSensitiveInput()
+	case tea.FocusMsg:
+		m.unfocused = false
 	case tea.MouseClickMsg:
 		m.mouse(v.Mouse(), false)
 		if m.Modal == "help" {
@@ -1578,6 +1612,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.advanceOpeningAnim(v.Epoch) {
 			return m, nil
 		}
+	case portraitAnimMsg:
+		cmd, _ := m.advancePortraitAnim(v)
+		return m, cmd
 	case frameMsg:
 		m.animationPending = false
 		m.animate()

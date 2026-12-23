@@ -55,7 +55,7 @@ func resolveVersion() string {
 			return v
 		}
 	}
-	return "2.3.1"
+	return "2.4.0"
 }
 
 func run(args []string) error {
@@ -79,7 +79,7 @@ func run(args []string) error {
 	profileAPIListen := fs.String("profile-api-listen", "", "optional loopback HTTP address for desktop profile sync & read-only high scores (e.g. 127.0.0.1:22224)")
 	highscoreCORS := fs.String("highscore-cors-origin", "", "optional Access-Control-Allow-Origin for GET /api/highscores (default https://0xnorin.app)")
 	audioPublicURL := fs.String("audio-public-url", "", "optional clean public URL shown to SSH players when behind HTTPS proxy")
-	helperURL := fs.String("helper-url", "", "optional download URL for the mraudio local helper shown on the web audio page")
+	_ = fs.String("helper-url", "", "deprecated: ignored (SSH audio is browser-only)")
 	soundPackDir := fs.String("sound-pack-dir", "bin/sound-pack", "directory containing the built sound pack when -audio-listen is set")
 	ver := fs.Bool("version", false, "print the version and exit")
 	showBuildInfo := fs.Bool("build-info", false, "print build identity as JSON and exit")
@@ -201,6 +201,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.LoadPoses(assets.Poses); err != nil {
+		return err
+	}
 	if *validateAssets {
 		if err := a.Validate(); err != nil {
 			return err
@@ -259,7 +262,6 @@ func run(args []string) error {
 	if *audioListen != "" {
 		audioBridge, err = sshaudio.StartBridgeWithOptions(*audioListen, *soundPackDir, sshaudio.BridgeOptions{
 			PublicURL: *audioPublicURL,
-			HelperURL: *helperURL,
 		})
 		if err != nil {
 			return err

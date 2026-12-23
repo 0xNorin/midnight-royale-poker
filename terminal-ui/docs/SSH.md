@@ -26,13 +26,13 @@ gameplay/rendered frames/gallery progression across desktop and SSH.
 All commands run from `terminal-ui/`:
 
 ```bash
-# Build desktop, SSH server, and SSH local audio helper binaries
+# Build desktop and SSH server binaries
 make build-all
 
 # Start local SSH server (loopback only, sound off by default)
 make ssh-local
 
-# Or start with optional local audio (supports both Browser and mraudio helper)
+# Or start with optional browser audio
 make ssh-local-audio
 ```
 
@@ -77,7 +77,6 @@ gracefully.
 | `-profile-api-listen` | `""` | Optional loopback HTTP address for desktop profile sync & read-only High Scores (`MR_PROFILE_API_LISTEN`, e.g. `127.0.0.1:22224`) |
 | `-highscore-cors-origin` | `""` | Optional `Access-Control-Allow-Origin` for `GET /api/highscores` (`MR_HIGHSCORE_CORS_ORIGIN`, default `https://0xnorin.app`) |
 | `-audio-public-url` | `""` | Optional public HTTPS URL shown to SSH players behind a proxy |
-| `-helper-url` | `""` | Optional `mraudio` download link shown on the web audio page |
 | `-sound-pack-dir` | `bin/sound-pack` | Verified sound pack directory built by `make sound-pack` |
 | `-build-info` | `false` | Print JSON build identity (`version`, `commit`, `art_pack_sha256`) |
 | `-validate-assets` | `false` | Verify all 180 scenes, 36 faces, 3 collections, and intro |
@@ -171,34 +170,22 @@ When `MR_PROFILE_DB` is set to an initialized SQLite database path:
 
 Plain `ssh` always works muted with zero extra installation. When `mrssh` is
 started with `make ssh-local-audio` (`-audio-listen 127.0.0.1:22223`), option
-**2. Optional local audio** offers **two simple paths**:
+**2. Optional local audio** offers zero-install **Browser audio**:
 
-1. **Browser (zero install):** open the clickable link shown in SSH
-   (`http://127.0.0.1:22223/#pair=XXXX-XXXX`) and click **Enable Audio**. The
-   `#pair=` fragment is never sent over HTTP and is cleared from the address bar
-   immediately. Sounds (~1.13 MB) cache in the browser once (`0 B` next time).
-2. **Terminal helper (`mraudio`, no browser):** run the small standalone helper
-   (`make audio-helper-build` → `bin/mraudio`):
-   ```bash
-   bin/mraudio http://127.0.0.1:22223/ XXXX-XXXX
-   ```
-   First run asks once to cache the ~1.13 MB SHA-256-verified sound pack in your
-   OS user cache directory (`MidnightRoyale/ssh-audio`) with a tiny local
-   `profile.json`. Future sessions skip the prompt, reuse the saved server URL
-   (`bin/mraudio XXXX-XXXX`), and download `0 B`. Use `-status` or
-   `-clear-cache` to inspect or remove the local cache.
-
-Both paths receive only allowlisted sound IDs (`internal/sfx`) and playback
-commands (`play`, `stop`, `music_play`, `music_fade`, `music_stop`, `mute`,
-`sync`, `revoke`) — never cards, game state, or audio PCM streams. Pairing
-auto-enables sound in the SSH session immediately and revokes on SSH disconnect.
-
-| Option | Browser (`page.html`) | Terminal helper (`mraudio`) |
-|---|---|---|
-| Install | Zero install (keep one tab open) | Small static binary (~6.9 MB, no browser) |
-| Local cache | Browser Cache API + SHA-256 (`0 B` on reuse) | OS user cache dir + `profile.json` + SHA-256 (`0 B` on reuse) |
-| Latency | Web Audio + SSE (~10–40 ms browser buffer) | Native `oto` + SSE (loopback `p50 ≈ 0.11 ms` schedule) |
-| Best for | Quick tryout from any machine | Terminal-only play without a browser tab |
+- Open the clickable link shown in SSH (`http://127.0.0.1:22223/#pair=XXXX-XXXX`)
+  and click **Enable Audio**.
+- The `#pair=` fragment is never sent over HTTP and is cleared from the address
+  bar immediately.
+- The 29-track SHA-256-verified sound pack (~1.5 MB: intro theme, 10 table/UI
+  sound effects, and 18 subtle giggle cues) caches in the browser once (`0 B`
+  on subsequent sessions).
+- The audio bridge sends only allowlisted sound IDs (`internal/sfx`) and
+  playback commands (`play`, `stop`, `music_play`, `music_fade`, `music_stop`,
+  `mute`, `sync`, `revoke`) — never cards, game state, or audio PCM streams.
+  Pairing auto-enables sound in the SSH session immediately and revokes on SSH
+  disconnect.
+- If you prefer offline audio without keeping a browser tab open, install the
+  native desktop binary (`midnight-royale`), which embeds all 29 audio tracks.
 
 ### Requirements before any future public internet deployment
 
