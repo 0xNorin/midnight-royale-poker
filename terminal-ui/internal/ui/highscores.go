@@ -388,9 +388,9 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 	}
 
 	// Row y+2: Title in collection accent.
-	title := star + "  H I G H   S C O R E S   " + sep + "   T O P   1 0  " + star
+	title := star + "  O N L I N E   H I G H   S C O R E S  " + sep + "  T O P   1 0  " + star
 	if cell.PlainWidth(title) > inner {
-		title = "HIGH SCORES " + sep + " TOP 10"
+		title = "ONLINE HIGH SCORES " + sep + " TOP 10"
 	}
 	c.putStyled(x+(w-cell.PlainWidth(title))/2, y+2, title, t.Accent, t.Panel, true)
 
@@ -431,7 +431,10 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 	if rosterSize <= 0 {
 		rosterSize = 12
 	}
-	sub := fmt.Sprintf("Completed collection ranking %s Max score %s", sep, num(maxScore))
+	sub := fmt.Sprintf("Online read-only ranking %s Max score %s %s No profile required", sep, num(maxScore), sep)
+	if cell.PlainWidth(sub) > inner {
+		sub = fmt.Sprintf("Online read-only ranking %s Max score %s", sep, num(maxScore))
+	}
 	c.putStyled(x+max(3, (w-cell.PlainWidth(sub))/2), y+4, sub, t.Muted, t.Panel, false)
 
 	// Row y+5: Top divider.

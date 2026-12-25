@@ -47,6 +47,9 @@ var shippedAssets = sync.OnceValues(func() (*Assets, error) {
 	if err := a.LoadPoses(assets.Poses); err != nil {
 		return nil, err
 	}
+	if err := a.LoadCheckIn(assets.CheckIn); err != nil {
+		return nil, err
+	}
 	return a, nil
 })
 

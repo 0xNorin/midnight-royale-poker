@@ -112,8 +112,8 @@ func run() error {
 	flag.Int64Var(&c.DeterministicSeed, "demo-seed", 0, "deterministic real-game seed for tests/VHS only")
 	flag.BoolVar(&c.DisableSave, "no-save", false, "disable local progress writes for tests/demos")
 	flag.StringVar(&c.SavePath, "save-path", "", "override the local save path")
-	offline := flag.Bool("offline", false, "disable automatic online profile & high score sync")
-	profileURL := flag.String("profile-url", "", "override online profile sync server URL (default https://play.0xnorin.app)")
+	offline := flag.Bool("offline", false, "disable all online profile sync and online high score requests (also MR_OFFLINE=1)")
+	profileURL := flag.String("profile-url", "", "override optional online profile & high scores server URL (default https://play.0xnorin.app)")
 	check := flag.Bool("validate-assets", false, "validate embedded art and exit without entering terminal")
 	ver := flag.Bool("version", false, "print the version")
 	debugLog := flag.Bool("debug-log", false, "log UI/state transitions and content stages to the app log")
@@ -168,6 +168,9 @@ func run() error {
 	if e = a.LoadPoses(assets.Poses); e != nil {
 		return e
 	}
+	if e = a.LoadCheckIn(assets.CheckIn); e != nil {
+		return e
+	}
 	dataNamespace := appdata.Production
 	if c.Dev || c.Demo {
 		dataNamespace = appdata.Development
@@ -197,7 +200,7 @@ func run() error {
 		return writeDump(*dump, a, c, *width, *height, *scroll, *closed)
 	}
 	var remoteProf *remote.Session
-	var prog *tea.Program
+	var progPtr atomic.Pointer[tea.Program]
 	var exiting atomic.Bool
 	offlineMode := *offline || os.Getenv("MR_OFFLINE") != ""
 	srvURL := strings.TrimSpace(*profileURL)
@@ -212,18 +215,30 @@ func run() error {
 	} else if !c.Dev && !c.Demo {
 		c.HighScores = ui.NewHTTPHighScoresFetcher(srvURL, nil)
 	}
-	enableOnlineSync := !c.DisableSave && !c.Dev && !c.Demo && c.SavePath == "" && !offlineMode
-	if enableOnlineSync {
+	enableDesktopProfile := !c.DisableSave && !c.Dev && !c.Demo && c.SavePath == ""
+	if enableDesktopProfile {
 		remoteProf = remote.NewSession(remote.Config{
-			ServerURL: srvURL,
-			DataDir:   dataRoot,
-			OnSync: func(snap profile.Snapshot) {
-				if !exiting.Load() && prog != nil {
-					prog.Send(ui.ProfileSyncedMsg{Snapshot: snap})
+			ServerURL:     srvURL,
+			DataDir:       dataRoot,
+			OfflineLocked: offlineMode,
+			OnSync: func(epoch uint64, snap profile.Snapshot) {
+				if !exiting.Load() {
+					if p := progPtr.Load(); p != nil {
+						p.Send(ui.ProfileSyncedMsg{Epoch: epoch, Snapshot: snap})
+					}
 				}
 			},
 		})
 		c.Profile = remoteProf
+		if !offlineMode {
+			// Start explicitly remembered sync only after the player clears
+			// the opening screen and 18+ / future Check-in startup flow.
+			c.OnStartupReady = func() {
+				if !exiting.Load() && remoteProf != nil {
+					remoteProf.StartAutoSync(context.Background())
+				}
+			}
+		}
 	}
 
 	m := ui.New(c, a)
@@ -255,10 +270,8 @@ func run() error {
 		ui.Logf = diag.Debugf
 	}
 	diag.Printf("ui: starting")
-	prog = tea.NewProgram(m, tea.WithColorProfile(termProfile), tea.WithFilter(ui.FilterUnchangedHover))
-	if remoteProf != nil {
-		remoteProf.StartAutoSync(context.Background())
-	}
+	prog := tea.NewProgram(m, tea.WithColorProfile(termProfile), tea.WithFilter(ui.FilterUnchangedHover))
+	progPtr.Store(prog)
 	_, e = prog.Run()
 	exiting.Store(true)
 	eng.StopAll()

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terminal-ui
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+
+      - name: Lint, test, portable artwork, and asset validation
+        run: make check
+
+      - name: Desktop and SSH parity
+        run: make parity
+
+      - name: Build and verify SSH sound pack
+        run: make sound-pack
+
+      - name: Cross-compile desktop and SSH for all release targets
+        run: make cross

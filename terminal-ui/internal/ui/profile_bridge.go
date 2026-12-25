@@ -37,8 +37,11 @@ func ProfileCatalog() profile.Catalog {
 }
 
 // ProfileSyncedMsg delivers an authoritative background sync snapshot (used by
-// the installed desktop client's automatic cloud sync) without disrupting play.
+// the installed desktop client's opt-in cloud sync) without disrupting play.
+// Epoch pins the snapshot to the sync cycle that requested it so late replies
+// arriving after Turn off sync can never overwrite local progress.
 type ProfileSyncedMsg struct {
+	Epoch    uint64
 	Snapshot profile.Snapshot
 }
 
@@ -120,6 +123,9 @@ func (m *Model) milestoneSource() string {
 // independent of any dying transport context.
 func (m *Model) persistOnlineMilestone(ms SettledMilestone) {
 	if m.Profile == nil {
+		return
+	}
+	if ds, ok := m.Profile.(profile.DesktopSyncSession); ok && !ds.DesktopSyncState().SyncEnabled {
 		return
 	}
 	err := m.deliverMilestone(ms)

@@ -8,6 +8,7 @@ import (
 	"midnight-royale/internal/cell"
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/introanim"
+	"midnight-royale/internal/sfw"
 	"strings"
 )
 
@@ -60,34 +61,32 @@ func (m *Model) render() *Canvas {
 	}
 	if m.Screen == "opening" {
 		m.opening(c, t)
+	} else if m.Screen == adultContentScreen {
+		m.adultContent(c, t)
 	} else {
 		m.header(c, t)
-		if m.Screen == adultContentScreen {
-			m.adultContent(c, t)
-		} else {
-			switch m.Screen {
-			case "collection":
-				m.collectionScreen(c, t)
-			case "select":
-				m.picker(c, t)
-			case "gallery":
-				m.gallery(c, t)
-			case "intro":
-				m.portrait(c, t)
-				m.intro(c, t)
-			case "game":
-				m.portrait(c, t)
-				if m.Phase == "victory" {
-					m.victoryPlaque(c, t)
-				}
-				if m.Phase != "victory" && m.Phase != "match" && m.Reveal > 0 {
-					m.drawer(c, t)
-				}
-			case "settings":
-				m.settings(c, t)
+		switch m.Screen {
+		case "collection":
+			m.collectionScreen(c, t)
+		case "select":
+			m.picker(c, t)
+		case "gallery":
+			m.gallery(c, t)
+		case "intro":
+			m.portrait(c, t)
+			m.intro(c, t)
+		case "game":
+			m.portrait(c, t)
+			if m.Phase == "victory" {
+				m.victoryPlaque(c, t)
 			}
-			m.footer(c, t)
+			if m.Phase != "victory" && m.Phase != "match" && m.Reveal > 0 {
+				m.drawer(c, t)
+			}
+		case "settings":
+			m.settings(c, t)
 		}
+		m.footer(c, t)
 	}
 	if m.Modal != "" {
 		m.modal(c, t)
@@ -169,7 +168,7 @@ func (m *Model) footer(c *Canvas, t Theme) {
 		if m.profileBanner != "" {
 			c.putStyled(1, y, m.profileBanner, t.Good, t.BG, true)
 		} else {
-			c.putStyled(0, y, "← → choose collection · Enter open · H high scores · Esc back", t.Muted, t.BG, false)
+			c.putStyled(0, y, "← → choose collection · Enter open · H online high scores · Esc back", t.Muted, t.BG, false)
 		}
 	} else if m.Screen == "select" {
 		if m.profileBanner != "" {
@@ -223,22 +222,87 @@ func (m *Model) resizeHint(c *Canvas, t Theme) {
 	}
 }
 
+func (m *Model) sceneSFWDecision(charID string, stage int) sfw.Decision {
+	var policy *sfw.Policy
+	var packHash string
+	if m.Assets != nil {
+		policy = m.Assets.SFWPolicy
+		packHash = m.Assets.ArtPackSHA256
+	}
+	if policy == nil {
+		policy = sfw.DefaultPolicy()
+	}
+	return policy.Resolve(packHash, charID, stage, m.ArtworkMode)
+}
+
 func (m *Model) portrait(c *Canvas, t Theme) {
 	g := m.geometry()
-	a := m.Assets.Art[artKey(m.character().ID, m.Stage)]
-	if a == nil {
+	m.paintScenePortrait(c, t, m.character().ID, m.Stage, m.Scroll, g)
+}
+
+// paintScenePortrait resolves the SFW display decision for (charID, stage),
+// draws either an opaque safe cover or the approved base scene + gameplay
+// animation overlays, and applies any SFW mask rectangles AFTER animation so
+// no frame or overlay can ever paint past a mask. Shared *art.Art is never
+// mutated.
+func (m *Model) paintScenePortrait(c *Canvas, t Theme, charID string, stage, scroll int, g Geometry) {
+	if m.Assets == nil || m.Assets.Art == nil {
 		c.text(3, 5, "Artwork unavailable. Check the asset bundle; no substitute is displayed.", t)
 		return
 	}
-	m.paintPortrait(c, t, a, m.Scroll, g)
+	dec := m.sceneSFWDecision(charID, stage)
+	if dec.Kind == sfw.DecisionOpaqueCover {
+		m.paintOpaqueSFWCover(c, t, g)
+		return
+	}
+	a := m.Assets.Art[artKey(charID, dec.DisplayStage)]
+	if a == nil {
+		if m.ArtworkMode == sfw.ModeSFW {
+			m.paintOpaqueSFWCover(c, t, g)
+			return
+		}
+		c.text(3, 5, "Artwork unavailable. Check the asset bundle; no substitute is displayed.", t)
+		return
+	}
+	m.paintPortrait(c, t, a, scroll, g, dec)
+}
+
+func (m *Model) paintOpaqueSFWCover(c *Canvas, t Theme, g Geometry) {
+	if g.ArtH <= 0 {
+		return
+	}
+	x0 := max(0, g.ArtX)
+	w := min(sceneColumns, c.W-x0)
+	if w <= 0 {
+		return
+	}
+	c.fillColor(x0, g.ArtY, w, g.ArtH, sfw.OpaqueBlack)
+	boxW := min(56, w-4)
+	boxH := min(9, g.ArtH-2)
+	if boxW >= 24 && boxH >= 5 {
+		bx := x0 + (w-boxW)/2
+		by := g.ArtY + (g.ArtH-boxH)/2
+		c.box(bx, by, boxW, boxH, t)
+		centerInBox := func(y int, s, fg string, bold bool) {
+			if y > by && y < by+boxH-1 {
+				c.putStyled(bx+(boxW-cell.PlainWidth(s))/2, y, s, fg, t.Panel, bold)
+			}
+		}
+		centerInBox(by+2, "SAFE ARTWORK COVER", t.Accent, true)
+		centerInBox(by+4, "Covered in SFW mode.", t.Text, false)
+		centerInBox(by+6, "This scene is hidden until verified.", t.Muted, false)
+	}
 }
 
 // paintPortrait is the shared, read-only renderer used by gameplay and the
 // Gallery. Callers own their cursor/scroll state and availability decision.
-func (m *Model) paintPortrait(c *Canvas, t Theme, a *art.Art, scroll int, g Geometry) {
+func (m *Model) paintPortrait(c *Canvas, t Theme, a *art.Art, scroll int, g Geometry, dec sfw.Decision) {
 	c.art(g.ArtX, g.ArtY, a, scroll, g.ArtH)
 	if m.Screen == "game" {
 		m.applyActivePortraitPatches(c, g, scroll)
+	}
+	if dec.Kind == sfw.DecisionRenderMasked {
+		sfw.ApplyRects(c.Cells, c.W, c.H, g.ArtX, g.ArtY, g.ArtH, scroll, dec.Rects)
 	}
 	c.markScrollRows(g, a, scroll)
 	contentH := a.Height
@@ -701,7 +765,7 @@ func (m *Model) collectionNav(c *Canvas, y int, t Theme) {
 	midW := len(mid)
 
 	const action = "Enter: Open"
-	const hsAction = "H: High Scores"
+	const hsAction = "H: Online High Scores"
 	actionW := len(action) + 2
 	hsW := len(hsAction) + 2
 	total := midW + gap + actionW + gap + hsW
@@ -998,15 +1062,23 @@ func (m *Model) helpLines() []string {
 	case "opening":
 		out = append(out, "§This screen", "", "Enter / Space — take your seat", "Tab — move between the action and Help", "Q — quit", "")
 	case "collection":
-		out = append(out, "§Collections", "", "← → — choose a collection", "Enter — open an available collection", "H — view Top 10 High Scores", "Esc — back to the title screen")
+		out = append(out, "§Collections", "", "← → — choose a collection", "Enter — open an available collection", "H — view online Top 10 High Scores (connects to server)", "Esc — back to the title screen")
 		if m.Profile != nil {
-			out = append(out, "P / Tab — open Profile (Save Code)")
+			if m.Config.Hosted {
+				out = append(out, "P / Tab — open Profile (Save Code)")
+			} else {
+				out = append(out, "P / Tab — open Profile (local by default; optional online sync)")
+			}
 		}
 		out = append(out, "")
 	case "select":
 		out = append(out, "§Choose your opponent", "", "← → — choose a character", "↓ — focus the actions · ↑ — back to the character", "← → — move between actions (when focused)", "Enter — open a character / activate action", "Tab — move between the character and actions", "Gallery — revisit artwork earned through play", "Collections — switch between the three collections", "Title screen — return to the neon intro", "PgUp / PgDn — next page · Esc — back")
 		if m.Profile != nil {
-			out = append(out, "P — open Profile (Save Code)")
+			if m.Config.Hosted {
+				out = append(out, "P — open Profile (Save Code)")
+			} else {
+				out = append(out, "P — open Profile (local by default; optional online sync)")
+			}
 		}
 		out = append(out, "")
 	case "gallery":
@@ -1025,7 +1097,9 @@ func (m *Model) helpLines() []string {
 		"← → ↑ ↓ move · Enter confirm · Esc back · Tab focus",
 		"Mouse: click buttons and cards; the wheel scrolls artwork.", "",
 		"§Artwork", "",
-		"↑ ↓ scroll · PgUp / PgDn faster · Home / End top and bottom", "",
+		"↑ ↓ scroll · PgUp / PgDn faster · Home / End top and bottom",
+		"SFW is default at Check-in; NSFW requires an active 18+ choice.",
+		"Original scenes remain inside the same game bundle.", "",
 		"§The hand", "",
 		"Both players ante 25 chips, then receive five cards.",
 		"Bet, exchange 0–5 cards, then bet again.", "",
@@ -1047,6 +1121,12 @@ func (m *Model) helpLines() []string {
 		"All cards are dealt fairly — difficulty never changes the deal.", "",
 		"§Sound & motion", "",
 		"Toggle sound effects and reduced motion in Settings.", "",
+		"§Offline & online", "",
+		"Desktop starts locally with zero network calls and no account.",
+		"Progress and preferences stay in your local save.json file.",
+		"Optional Save Code sync can be enabled or turned off under Profile.",
+		"Online High Scores (H) is a manual read-only fetch and never creates a profile.",
+		"Pass --offline or MR_OFFLINE=1 to disable all online features.", "",
 		"§About", "",
 		"Midnight Royale · 0xNorin.app · Open edition",
 		"Version "+Version, "",

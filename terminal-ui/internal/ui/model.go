@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"midnight-royale/internal/art"
+	"midnight-royale/internal/checkinart"
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/introanim"
 	"midnight-royale/internal/opponent"
@@ -13,6 +14,7 @@ import (
 	"midnight-royale/internal/profile"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/run"
+	"midnight-royale/internal/sfw"
 	"midnight-royale/internal/sfx"
 	"time"
 )
@@ -25,20 +27,30 @@ const introMusicFade = 3500 * time.Millisecond
 var Logf func(format string, args ...any)
 
 type Assets struct {
-	Art         map[string]*art.Art
-	Faces       map[string]*art.Art
-	Intro       *art.Art
-	Collections map[string]*art.Art
-	Poses       *poseanim.Pack
+	Art           map[string]*art.Art
+	Faces         map[string]*art.Art
+	Intro         *art.Art
+	Collections   map[string]*art.Art
+	Poses         *poseanim.Pack
+	CheckIn       *checkinart.Pack
+	ArtPackSHA256 string
+	SFWPolicy     *sfw.Policy
 }
 
 // Clone returns a per-session shallow copy: the maps are private to the caller,
-// the artwork and pose packs they point at are shared and read-only.
+// the artwork, pose packs, Check-in sprites, and SFW policy they point at are
+// shared and read-only.
 func (a *Assets) Clone() *Assets {
 	if a == nil {
 		return &Assets{}
 	}
-	c := &Assets{Intro: a.Intro, Poses: a.Poses}
+	c := &Assets{
+		Intro:         a.Intro,
+		Poses:         a.Poses,
+		CheckIn:       a.CheckIn,
+		ArtPackSHA256: a.ArtPackSHA256,
+		SFWPolicy:     a.SFWPolicy,
+	}
 	if a.Art != nil {
 		c.Art = make(map[string]*art.Art, len(a.Art))
 		for k, v := range a.Art {
@@ -68,12 +80,14 @@ type Config struct {
 	Hosted                                       bool
 	AllowSeededProfileForTest                    bool
 	AdultContentAccepted                         bool
+	ArtworkMode                                  sfw.Mode
 	DeterministicSeed                            int64
 	SavePath                                     string
 	AdultContent                                 AdultContentAccess
 	Profile                                      profile.Session
 	HighScores                                   HighScoresFetcher
 	HighScoresOffline                            bool
+	OnStartupReady                               func()
 }
 
 type Model struct {
@@ -202,7 +216,21 @@ type Model struct {
 	adultContentFailure      string
 	adultContentInputBlocked bool
 	adultContentBlockedAt    time.Time
+	startupReadyFired        bool
 	nowFunc                  func() time.Time
+
+	// ArtworkMode is the confirmed session artwork mode (SFW by default; NSFW
+	// only after explicit Check-in selection and 18+ confirmation). Kept strictly
+	// separate from profile sync and never auto-enabled by old save files.
+	ArtworkMode         sfw.Mode
+	checkInChoice       sfw.Mode
+	checkInStep         int
+	checkInAnimStart    time.Time
+	checkInAnimGen      uint64
+	checkInAnimPending  bool
+	checkInAnimTickFunc func(time.Duration, tea.Msg) tea.Cmd
+	checkInCache        *Canvas
+	checkInCacheMeta    checkInCacheKey
 
 	pendingClipboard   string
 	sshAudioCopyNotice string
@@ -247,7 +275,7 @@ func New(c Config, a *Assets) *Model {
 	if c.Stage == 0 {
 		c.Stage = 1
 	}
-	m := &Model{Config: c, Assets: a, Profile: c.Profile, W: 104, H: 40, DrawerOpen: true, Focus: "cards", Held: [5]bool{true, true, true, true, true}, ScrollStep: 3, Characters: ShippedCharacters(), SelectedCollection: DefaultCollectionID, Screen: c.Screen, Phase: c.Phase, Stage: c.Stage, Bet: 50, SoundEffects: true, SelectActionFocus: 1, progressEligible: !c.Demo && c.Stage == run.MinLevel}
+	m := &Model{Config: c, Assets: a, Profile: c.Profile, ArtworkMode: c.ArtworkMode, W: 104, H: 40, DrawerOpen: true, Focus: "cards", Held: [5]bool{true, true, true, true, true}, ScrollStep: 3, Characters: ShippedCharacters(), SelectedCollection: DefaultCollectionID, Screen: c.Screen, Phase: c.Phase, Stage: c.Stage, Bet: 50, SoundEffects: true, SelectActionFocus: 1, progressEligible: !c.Demo && c.Stage == run.MinLevel}
 	if c.Collection != "" {
 		for _, col := range Collections() {
 			if col.ID == CollectionID(c.Collection) {
@@ -300,6 +328,7 @@ func (m *Model) geometry() Geometry {
 func (m *Model) resize(w, h int) {
 	m.helpBackdrop = nil
 	m.helpCloseUntil = time.Time{}
+	m.checkInCache = nil
 	m.clearPointer()
 	m.W = max(1, w)
 	m.H = max(1, h)
@@ -315,6 +344,7 @@ func (m *Model) resize(w, h int) {
 	m.sized = true
 	if !m.fitsMinimum() {
 		m.suspendPortraitAnim()
+		m.suspendCheckInAnim()
 	}
 	m.syncTitleMusic()
 }
@@ -397,6 +427,9 @@ func (m *Model) goScreen(s string) {
 	}
 	if s != m.Screen {
 		m.stopOpeningAnim()
+		if m.Screen == adultContentScreen {
+			m.stopCheckInAnim()
+		}
 		if s == "settings" && m.Screen == "game" {
 			m.suspendPortraitAnim()
 		} else {
@@ -464,6 +497,7 @@ func (m *Model) goScreen(s string) {
 	if s == "settings" {
 		m.Setting = 0
 	}
+	m.notifyStartupReady()
 }
 func (m *Model) startIntroMusic() {
 	if m.musicHook != nil {
@@ -1345,6 +1379,10 @@ func (m *Model) hit(id string) {
 		if m.Modal == "levelresult" {
 			m.applyLevelTransition()
 		}
+	case id == "checkin-sfw":
+		m.selectCheckInChoice(sfw.ModeSFW)
+	case id == "checkin-nsfw":
+		m.selectCheckInChoice(sfw.ModeNSFW)
 	case id == "adult-content-primary":
 		m.activateAdultContentPrimary()
 	case id == "adult-content-exit":
@@ -1456,6 +1494,7 @@ func (m *Model) Close() {
 		return
 	}
 	m.stopOpeningAnim()
+	m.stopCheckInAnim()
 	m.stopPortraitAnim()
 	m.cancelOpponent()
 	m.hs.gen++
@@ -1473,6 +1512,7 @@ func (m *Model) Init() tea.Cmd {
 		m.sfx(sfx.NewGameStart)
 	}
 	m.syncTitleMusic()
+	m.notifyStartupReady()
 	return m.commands()
 }
 func (m *Model) commands() tea.Cmd {
@@ -1491,6 +1531,9 @@ func (m *Model) commands() tea.Cmd {
 		cmds = append(cmds, cmd)
 	}
 	if cmd := m.openingAnimCommand(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if cmd := m.checkInAnimCommand(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
 	if cmd := m.portraitAnimCommand(); cmd != nil {
@@ -1550,7 +1593,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.profilePaste(v.Content)
 		}
 	case ProfileSyncedMsg:
-		if m.Profile != nil && m.Screen != "game" {
+		if m.Profile != nil && m.Screen != "game" && m.startupGateCleared() {
+			if ds, ok := m.Profile.(profile.DesktopSyncSession); ok {
+				if !ds.DesktopSyncState().SyncEnabled || (v.Epoch != 0 && v.Epoch != ds.SyncEpoch()) {
+					return m, m.commands()
+				}
+			}
 			m.MergeProfileSnapshot(v.Snapshot)
 		}
 	case profileOpResultMsg:
@@ -1592,6 +1640,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BlurMsg:
 		m.unfocused = true
 		m.suspendPortraitAnim()
+		m.suspendCheckInAnim()
 		m.clearPointer()
 		m.clearProfileSensitiveInput()
 	case tea.FocusMsg:
@@ -1612,6 +1661,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.advanceOpeningAnim(v.Epoch) {
 			return m, nil
 		}
+	case checkInAnimMsg:
+		return m, m.advanceCheckInAnim(v)
 	case portraitAnimMsg:
 		cmd, _ := m.advancePortraitAnim(v)
 		return m, cmd

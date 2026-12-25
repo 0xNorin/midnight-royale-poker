@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"midnight-royale/internal/poseanim"
+	"midnight-royale/internal/sfw"
 	"midnight-royale/internal/sfx"
 )
 
@@ -187,21 +188,39 @@ func (m *Model) syncPortraitScene() {
 	m.initGiggleIndex()
 
 	ch := m.character()
-	key := artKey(ch.ID, m.Stage)
+	logicalKey := artKey(ch.ID, m.Stage)
 	col := ch.Collection
-	mode := poseanim.ModePortrait
-	if m.Stage == 5 {
-		mode = poseanim.ModeFinal
-	}
 
-	if p.giggleSceneKey != key || p.giggleMatchGen != m.matchGen || p.giggleLastVisitGen != p.giggleVisitGen {
-		p.giggleSceneKey = key
+	if p.giggleSceneKey != logicalKey || p.giggleMatchGen != m.matchGen || p.giggleLastVisitGen != p.giggleVisitGen {
+		p.giggleSceneKey = logicalKey
 		p.giggleMatchGen = m.matchGen
 		p.giggleLastVisitGen = p.giggleVisitGen
 		p.giggleConsumed = false
 	}
 
-	if p.sceneKey == key && p.collection == col && p.stage == m.Stage && (p.decoded != nil || p.loadFailed) {
+	sfwDec := m.sceneSFWDecision(ch.ID, m.Stage)
+	if sfwDec.Kind == sfw.DecisionOpaqueCover {
+		p.gen++
+		p.timerPending = false
+		p.waitingClip = false
+		p.playing = portraitEffectNone
+		p.clipFrames = nil
+		p.clipIdx = 0
+		p.sceneKey = ""
+		p.stage = 0
+		p.scene = nil
+		p.decoded = nil
+		p.loadFailed = true
+		return
+	}
+	displayStage := sfwDec.DisplayStage
+	key := artKey(ch.ID, displayStage)
+	mode := poseanim.ModePortrait
+	if displayStage == 5 {
+		mode = poseanim.ModeFinal
+	}
+
+	if p.sceneKey == key && p.collection == col && p.stage == displayStage && (p.decoded != nil || p.loadFailed) {
 		return
 	}
 
@@ -216,7 +235,7 @@ func (m *Model) syncPortraitScene() {
 	p.clipIdx = 0
 	p.sceneKey = key
 	p.collection = col
-	p.stage = m.Stage
+	p.stage = displayStage
 	p.scene = nil
 	p.decoded = nil
 	p.loadFailed = false
@@ -616,7 +635,12 @@ func (m *Model) activePortraitPatches() (held, overlay poseanim.Patch) {
 		return poseanim.Patch{}, poseanim.Patch{}
 	}
 	ch := m.character()
-	if p.sceneKey != artKey(ch.ID, m.Stage) || p.collection != ch.Collection || p.stage != m.Stage {
+	dec := m.sceneSFWDecision(ch.ID, m.Stage)
+	if dec.Kind == sfw.DecisionOpaqueCover {
+		return poseanim.Patch{}, poseanim.Patch{}
+	}
+	displayStage := dec.DisplayStage
+	if p.sceneKey != artKey(ch.ID, displayStage) || p.collection != ch.Collection || p.stage != displayStage {
 		return poseanim.Patch{}, poseanim.Patch{}
 	}
 	switch p.playing {

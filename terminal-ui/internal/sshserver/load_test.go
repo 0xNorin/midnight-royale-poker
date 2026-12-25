@@ -311,7 +311,7 @@ func TestSSHLoad(t *testing.T) {
 			input  string
 			needle string
 		}{
-			{"\r", "ADULT CONTENT"},
+			{"\r", "C H E C K   I N"},
 			{"\x1b[C\x1b[D\r", "Enter: Open"},
 			{"\x1b[C", "Azure Palms"},
 			{"\r", "Choose your opponent"},

@@ -1,12 +1,16 @@
 package ui
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"runtime"
 
 	"midnight-royale/internal/art"
+	"midnight-royale/internal/checkinart"
 	"midnight-royale/internal/poseanim"
+	"midnight-royale/internal/sfw"
 )
 
 // Picture sizes in terminal cells.
@@ -34,7 +38,14 @@ func LoadAssets(artPack []byte) (*Assets, error) {
 		}
 		return a
 	}
-	a := &Assets{Art: map[string]*art.Art{}, Faces: map[string]*art.Art{}, Collections: map[string]*art.Art{}}
+	sum := sha256.Sum256(artPack)
+	a := &Assets{
+		Art:           map[string]*art.Art{},
+		Faces:         map[string]*art.Art{},
+		Collections:   map[string]*art.Art{},
+		ArtPackSHA256: hex.EncodeToString(sum[:]),
+		SFWPolicy:     sfw.DefaultPolicy(),
+	}
 	for _, c := range ShippedCharacters() {
 		for stage := 1; stage <= 5; stage++ {
 			key := artKey(c.ID, stage)
@@ -75,6 +86,22 @@ func (a *Assets) LoadPoses(posePack []byte) error {
 	return nil
 }
 
+// LoadCheckIn unpacks the immutable Check-in concierge portraits and attaches
+// them to a. All sprites are read-only and shared across sessions.
+func (a *Assets) LoadCheckIn(checkInPack []byte) error {
+	pack, err := checkinart.LoadEmbedded(checkInPack)
+	if err != nil {
+		return err
+	}
+	for _, sz := range checkInSizes {
+		if pack.Sprite(sz.N) == nil {
+			return fmt.Errorf("checkin pack: missing portrait size %d", sz.N)
+		}
+	}
+	a.CheckIn = pack
+	return nil
+}
+
 // Validate unpacks every picture and compares it with its checksum. If portrait
 // animation overlays are loaded, every shipped scene is decoded and verified
 // against its base artwork as well.
@@ -103,6 +130,16 @@ func (a *Assets) Validate() error {
 	var failed error
 	for range pictures {
 		failed = errors.Join(failed, <-errs)
+	}
+	if a.SFWPolicy != nil && a.ArtPackSHA256 != "" && a.SFWPolicy.ArtPackSHA256 != a.ArtPackSHA256 {
+		failed = errors.Join(failed, fmt.Errorf("sfw policy hash mismatch: got %s want %s", a.ArtPackSHA256, a.SFWPolicy.ArtPackSHA256))
+	}
+	if a.CheckIn != nil {
+		for _, sz := range checkInSizes {
+			if a.CheckIn.Sprite(sz.N) == nil {
+				failed = errors.Join(failed, fmt.Errorf("checkin pack: missing portrait size %d", sz.N))
+			}
+		}
 	}
 	if failed != nil || a.Poses == nil {
 		return failed

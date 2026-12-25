@@ -10,8 +10,10 @@ opponents across all 3 collections and all 180 scenes.
 
 ## Dependency separation
 
-- The offline desktop binary (`bin/midnight-royale`) has **zero** Wish, SSH,
-  or SQLite (`modernc.org/sqlite`) dependencies and makes zero network calls.
+- The offline-first desktop binary (`bin/midnight-royale`) has **zero** Wish,
+  SSH, or SQLite (`modernc.org/sqlite`) dependencies and makes zero network
+  calls unless the player explicitly opts into online Save Code sync or opens
+  Online High Scores (`H`).
 - The SSH server binary (`bin/mrssh`) has **zero** local audio device
   dependencies (`internal/audio`, `oto`, `oggvorbis`, `purego`) and **zero**
   embedded Ogg files (`assets/sound`). Both binaries are compiled statically
@@ -125,24 +127,31 @@ When `MR_PROFILE_DB` is set to an initialized SQLite database path:
 - **Host verification:** publish your server's verified Ed25519 SSH host key
   fingerprint alongside connection instructions (`ssh-keygen -lf /etc/midnight-royale/host_ed25519.pub`)
   so players can verify the server before entering a Save Code.
-- **Installed desktop auto-sync & High Scores API:** when `-profile-api-listen`
+- **Optional desktop Save Code sync & High Scores API:** when `-profile-api-listen`
   (or `MR_PROFILE_API_LISTEN`) is set alongside `MR_PROFILE_DB`, `mrssh` also
   serves a loopback HTTP API on that address:
   - **Private desktop sync (`/api/profile/*`, `Authorization: Bearer <SaveCode>`):**
-    the installed `midnight-royale` client automatically and quietly creates a
-    local Save Code (`profile.code`, `0600`), syncs wins and gallery progress
-    in the background, queues offline play in `profile.outbox.json`, and lets
-    players inspect their code under **Profile → Manage → View Save Code** (or
-    switch to an existing SSH code via **Switch code**). Pass `--offline` (or
-    `MR_OFFLINE=1`) to stay purely local, or `--profile-url` (`MR_PROFILE_URL`)
-    to point at a local/staging server.
+    the installed `midnight-royale` desktop client starts strictly locally with
+    zero network calls and never creates a profile or queues uploads without
+    explicit opt-in under **Profile** (after clearing the startup/18+ flow).
+    Once opted in, players can create a new profile, link an existing SSH Save
+    Code, or resume a saved local `profile.code` (`0600`), choose session-only
+    or remembered sync (`profile.sync.json`, `0600`, still waiting until after
+    the startup flow on future launches), inspect their code under **Profile →
+    Manage → View Save Code**, or **Turn off sync** anytime without deleting
+    local or server data. Any older pending `profile.outbox.json` queue asks
+    explicitly before uploading. Pass `--offline` (or `MR_OFFLINE=1`) to block
+    all online features, or `--profile-url` (`MR_PROFILE_URL`) to point at a
+    local/staging server.
   - **Public read-only High Scores (`GET /api/highscores`, `GET /api/highscores/{collection}`, `GET /highscores`):**
     returns only profiles that explicitly opted into **High scores: Public**
     under **Profile → Manage** and completed an entire collection (`nickname`
-    or `PLAYER`, `score`, `runs`, `updated_at` — never Save Codes, digests,
-    internal IDs, gallery unlocks, or private runs). `GET /highscores` renders
-    a self-contained retro C64 / 1980s arcade Hall of Fame page backed by the
-    same cached JSON endpoint.
+    or `PLAYER`, total score, rank — never Save Codes, digests, internal IDs,
+    gallery unlocks, or private runs). Opening **H: Online High Scores** on
+    desktop is a manual read-only fetch that never creates a profile or enables
+    sync (and is disabled under `--offline` / `MR_OFFLINE=1`). `GET /highscores`
+    renders a self-contained retro C64 / 1980s arcade Hall of Fame page backed
+    by the same cached JSON endpoint.
 
 ## Security and session boundaries
 
@@ -187,11 +196,10 @@ started with `make ssh-local-audio` (`-audio-listen 127.0.0.1:22223`), option
 - If you prefer offline audio without keeping a browser tab open, install the
   native desktop binary (`midnight-royale`), which embeds all 29 audio tracks.
 
-### Requirements before any future public internet deployment
+### Self-hosting over the public internet
 
-This branch validates local loopback operation only and makes **no** public
-deployment, DNS, or firewall changes. Before exposing `mrssh` or the audio
-bridge publicly:
+The local targets (`make ssh-local` and `make ssh-local-audio`) bind to loopback
+only. Before exposing `mrssh` or the audio bridge publicly:
 
 1. Terminate TLS (HTTPS/WSS) in front of the audio bridge with a real domain,
    strict `Origin`/`CORS` checks, and `Secure` cookies (`page.html` uses
@@ -202,10 +210,3 @@ bridge publicly:
 3. Add edge firewall/DDoS protection, reverse-proxy `X-Forwarded-For` handling
    (if behind a proxy), structured metrics/logging, and a Safari-compatible
    codec fallback (e.g., Opus/M4A) if public Safari browser audio is desired.
-
-## Retiring legacy Wish prototypes
-
-Once this branch is verified and merged, older standalone Wish prototype trees
-and branches (such as `midnight-console-wish-ssh` and `feat/wish-current-main`,
-which carried older v1.2.x copies) are superseded by `terminal-ui/cmd/mrssh`
-and can be retired manually. This branch does not modify or delete them.

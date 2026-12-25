@@ -33,6 +33,9 @@ var sharedTestAssets = sync.OnceValues(func() (*ui.Assets, error) {
 	if err := a.LoadPoses(assets.Poses); err != nil {
 		return nil, err
 	}
+	if err := a.LoadCheckIn(assets.CheckIn); err != nil {
+		return nil, err
+	}
 	return a, nil
 })
 
@@ -437,7 +440,7 @@ func TestMenuAndRealSSHPlaythrough(t *testing.T) {
 	_, _ = inB.Write([]byte("\r"))
 	waitContains(bufB, muB, "E N T E R   T H E   N I G H T")
 	_, _ = inB.Write([]byte("\r"))
-	waitContains(bufB, muB, "ADULT CONTENT")
+	waitContains(bufB, muB, "C H E C K   I N")
 	_, _ = inB.Write([]byte("\x1b[C\x1b[D\r"))
 	waitContains(bufB, muB, "Enter: Open")
 	_, _ = inB.Write([]byte("\r"))

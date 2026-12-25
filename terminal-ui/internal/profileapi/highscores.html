@@ -362,6 +362,22 @@ kbd { font: inherit; font-size: .73rem; font-weight: normal; border: 1px solid #
 .empty p { text-wrap: balance; margin: 9px auto 0; color: var(--muted); font-size: .9rem; line-height: 1.6 }
 .empty strong { color: var(--accent) }
 .empty a { display: inline-block; margin-top: 13px; font-size: .86rem }
+.join-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 3%;
+  border-top: 1px solid #40285c;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+.join-note strong { color: var(--accent) }
+.join-note a { white-space: nowrap }
 .controls { min-height: 51px; border-top: 1px solid var(--line); padding: 6px 3%; color: var(--muted); font-size: .8rem; gap: 16px }
 #max { margin-right: auto }
 #max span { color: var(--accent); font-weight: bold }
@@ -420,6 +436,7 @@ footer a { color: var(--muted) }
   .empty { padding: 20px 12px 24px }
   .empty p { max-width: 38ch; font-size: .82rem }
   .prize { width: 138px }
+  .join-note { font-size: .74rem; padding: 10px 3% }
   .controls { font-size: .73rem; column-gap: 9px }
   #refresh span { display: none }
   .controls button { width: 32px; justify-content: center; margin-right: -5px }
@@ -455,6 +472,7 @@ footer a { color: var(--muted) }
 }
 @media (max-width: 380px) {
   .tab { font-size: .7rem; padding-inline: 1px }
+  .join-note { font-size: .68rem; padding: 8px 2% }
   .controls { font-size: .66rem; column-gap: 4px; padding: 4px 2% }
   .rank svg { width: 16px }
   #max span, #status { white-space: nowrap }
@@ -610,6 +628,10 @@ footer a { color: var(--muted) }
       <div class="heading" aria-hidden="true"><span>Rank</span><span>Player</span><span>Royal Score</span></div>
       <div id="scores" aria-live="polite"><div class="empty">Loading high scores…</div></div>
     </div>
+    <p class="join-note" id="join-note" hidden>
+      <span>Beat all <strong></strong> opponents and set <b>High scores</b> to <b>Public</b> under Profile → Manage.</span>
+      <a href="https://0xnorin.app/docs/midnight-royale/start-here/save-codes/">How to join the Hall of Fame →</a>
+    </p>
     <div class="controls">
       <div id="max"></div>
       <span id="status" role="status">Connecting</span>
@@ -1018,7 +1040,153 @@ footer a { color: var(--muted) }
 
   const hotels = ['grand-riviera-hotel','azure-palms-resort','starlight-lodge'];
   const colors = ['var(--gold)','var(--signal)','var(--green)'];
+  const SEED_SCORE_VERSION = 1;
+  const SEED_ROSTER_SIZE = 12;
+  const SEED_MAX_SCORE = 120000;
+  const SEED_SLOT_LIMIT = 10;
+  const ARCADE_SEEDS = Object.freeze({
+    'grand-riviera-hotel': Object.freeze([
+      Object.freeze({ nickname: 'ACE', total: 10000 }),
+      Object.freeze({ nickname: 'SID', total: 8000 }),
+      Object.freeze({ nickname: 'MAX', total: 6500 }),
+      Object.freeze({ nickname: 'VIC', total: 5000 }),
+      Object.freeze({ nickname: 'JAX', total: 4000 }),
+      Object.freeze({ nickname: 'AMY', total: 3000 }),
+      Object.freeze({ nickname: 'BOB', total: 2000 }),
+      Object.freeze({ nickname: 'ZAP', total: 1500 }),
+      Object.freeze({ nickname: 'C64', total: 1000 }),
+      Object.freeze({ nickname: 'AAA', total: 500 }),
+    ]),
+    'azure-palms-resort': Object.freeze([
+      Object.freeze({ nickname: 'VIC', total: 10000 }),
+      Object.freeze({ nickname: 'AMY', total: 8000 }),
+      Object.freeze({ nickname: 'C64', total: 6500 }),
+      Object.freeze({ nickname: 'ZAP', total: 5000 }),
+      Object.freeze({ nickname: 'AAA', total: 4000 }),
+      Object.freeze({ nickname: 'MAX', total: 3000 }),
+      Object.freeze({ nickname: 'SID', total: 2000 }),
+      Object.freeze({ nickname: 'ACE', total: 1500 }),
+      Object.freeze({ nickname: 'BOB', total: 1000 }),
+      Object.freeze({ nickname: 'JAX', total: 500 }),
+    ]),
+    'starlight-lodge': Object.freeze([
+      Object.freeze({ nickname: 'C64', total: 10000 }),
+      Object.freeze({ nickname: 'ZAP', total: 8000 }),
+      Object.freeze({ nickname: 'JAX', total: 6500 }),
+      Object.freeze({ nickname: 'BOB', total: 5000 }),
+      Object.freeze({ nickname: 'SID', total: 4000 }),
+      Object.freeze({ nickname: 'ACE', total: 3000 }),
+      Object.freeze({ nickname: 'AAA', total: 2000 }),
+      Object.freeze({ nickname: 'MAX', total: 1500 }),
+      Object.freeze({ nickname: 'VIC', total: 1000 }),
+      Object.freeze({ nickname: 'AMY', total: 500 }),
+    ]),
+  });
+
+  function isValidHighScoresPayload(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+    if (typeof data.generated_at_unix !== 'number' || !Number.isFinite(data.generated_at_unix)) return false;
+    if (typeof data.score_version !== 'number' || !Number.isInteger(data.score_version)) return false;
+    if (!Array.isArray(data.collections)) return false;
+    return data.collections.every(col =>
+      col &&
+      typeof col === 'object' &&
+      !Array.isArray(col) &&
+      typeof col.id === 'string' &&
+      col.id.length > 0 &&
+      typeof col.name === 'string' &&
+      typeof col.roster_size === 'number' &&
+      Number.isInteger(col.roster_size) &&
+      col.roster_size >= 0 &&
+      typeof col.max_score === 'number' &&
+      Number.isFinite(col.max_score) &&
+      col.max_score >= 0 &&
+      Array.isArray(col.entries) &&
+      col.entries.every(entry =>
+        entry &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        typeof entry.total === 'number' &&
+        Number.isFinite(entry.total) &&
+        entry.total >= 0 &&
+        (entry.nickname === undefined || entry.nickname === null || typeof entry.nickname === 'string') &&
+        (entry.rank === undefined || (typeof entry.rank === 'number' && Number.isInteger(entry.rank) && entry.rank >= 1))
+      )
+    );
+  }
+
+  function buildDisplayEntries(collection, scoreVersion) {
+    const canSeed =
+      scoreVersion === SEED_SCORE_VERSION &&
+      collection.roster_size === SEED_ROSTER_SIZE &&
+      collection.max_score === SEED_MAX_SCORE &&
+      Object.prototype.hasOwnProperty.call(ARCADE_SEEDS, collection.id);
+
+    if (!canSeed) {
+      return collection.entries.map((entry, index) => ({
+        rank: typeof entry.rank === 'number' ? entry.rank : index + 1,
+        nickname: entry.nickname || 'PLAYER',
+        total: entry.total,
+      }));
+    }
+
+    const realItems = collection.entries.map((entry, apiIndex) => ({
+      kind: 'real',
+      apiIndex,
+      nickname: entry.nickname || 'PLAYER',
+      total: entry.total,
+    }));
+    const seedItems = ARCADE_SEEDS[collection.id].map((seed, seedIndex) => ({
+      kind: 'seed',
+      apiIndex: seedIndex,
+      nickname: seed.nickname,
+      total: seed.total,
+    }));
+
+    const merged = realItems.concat(seedItems);
+    merged.sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      if (a.kind !== b.kind) return a.kind === 'real' ? -1 : 1;
+      return a.apiIndex - b.apiIndex;
+    });
+
+    const filtered = merged.filter((item, index) => item.kind === 'real' || index < SEED_SLOT_LIMIT);
+    const display = [];
+    let lastRealRank = 0;
+    let lastRealTotal = null;
+    for (let i = 0; i < filtered.length; i++) {
+      const item = filtered[i];
+      const pos = i + 1;
+      let rank;
+      if (item.kind === 'real') {
+        if (lastRealTotal !== null && item.total === lastRealTotal) {
+          rank = lastRealRank;
+        } else {
+          rank = pos;
+          lastRealRank = rank;
+          lastRealTotal = item.total;
+        }
+      } else {
+        rank = pos;
+      }
+      display.push({ rank, nickname: item.nickname, total: item.total });
+    }
+    return display;
+  }
+
+  function buildDisplayCollections(rawCollections, scoreVersion) {
+    return rawCollections.map(col => ({
+      id: col.id,
+      name: col.name,
+      roster_version: col.roster_version,
+      roster_size: col.roster_size,
+      max_score: col.max_score,
+      entries: buildDisplayEntries(col, scoreVersion),
+    }));
+  }
+
   const tabs = byId('tabs'), scores = byId('scores'), cabinet = byId('cabinet');
+  const joinNote = byId('join-note'), joinNoteCount = joinNote.querySelector('strong');
   const status = byId('status'), refresh = byId('refresh'), maximum = byId('max');
   const number = new Intl.NumberFormat('en-US');
   let collections = [], activeID = hotels[0], lastResult;
@@ -1042,6 +1210,7 @@ footer a { color: var(--muted) }
   function showBoard(col) {
     maximum.replaceChildren('Perfect score ',element('span','',number.format(col.max_score)));
     if (!col.entries.length) {
+      joinNote.hidden=true;
       const empty=byId('vacant').content.cloneNode(true);
       empty.querySelector('strong').textContent=col.roster_size;
       scores.replaceChildren(empty);
@@ -1072,6 +1241,8 @@ footer a { color: var(--muted) }
       list.append(row);
     }
     scores.replaceChildren(list);
+    joinNoteCount.textContent=col.roster_size;
+    joinNote.hidden=false;
   }
 
   function select(index, focus=false) {
@@ -1109,6 +1280,7 @@ footer a { color: var(--muted) }
       cabinet.removeAttribute('aria-labelledby');
       cabinet.removeAttribute('role');
       maximum.replaceChildren();
+      joinNote.hidden=true;
       scores.replaceChildren(element('div','empty','No collections online yet.'));
       return;
     }
@@ -1155,8 +1327,8 @@ footer a { color: var(--muted) }
       const response=await fetch('/api/highscores',{signal:abort.signal,cache:'no-store',credentials:'omit'});
       if (!response.ok) throw new Error('Scores unavailable');
       const data=await response.json();
-      if (!Array.isArray(data.collections) || !data.collections.every(col => Array.isArray(col.entries))) throw new Error('Invalid scores');
-      update(data.collections);
+      if (!isValidHighScoresPayload(data)) throw new Error('Invalid scores');
+      update(buildDisplayCollections(data.collections, data.score_version));
       status.className='good';
       const time=new Date(data.generated_at_unix*1000);
       status.textContent='Updated '+time.toLocaleTimeString('en-GB',{hour12:false});
@@ -1166,6 +1338,7 @@ footer a { color: var(--muted) }
       status.textContent='Update failed';
       // Never keep displaying old player names when their visibility is unknown.
       update([]);
+      joinNote.hidden=true;
       scores.replaceChildren(element('div','empty','Scores unavailable. Press refresh to retry.'));
       lastResult=null;
     } finally {

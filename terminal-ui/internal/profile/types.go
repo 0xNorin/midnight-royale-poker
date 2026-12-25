@@ -45,6 +45,9 @@ var (
 	ErrIntegrityViolation = errors.New("profile: run integrity violation")
 	ErrGuestCapReached    = errors.New("profile: guest session reward cap reached")
 	ErrSessionClosed      = errors.New("profile: session closed")
+	ErrOfflineMode        = errors.New("profile: offline mode active")
+	ErrSyncDisabled       = errors.New("profile: online sync is disabled")
+	ErrLocalStorage       = errors.New("profile: local sync storage write failed")
 )
 
 // ImageEvent records one proven intermediate earned image (2..4). Image 5 is
@@ -262,6 +265,40 @@ type Session interface {
 	ListRuns(ctx context.Context, limit int, beforeTime time.Time, beforeRunID string) (RunHistoryPage, error)
 
 	Close() error
+}
+
+// DesktopSyncState describes the current local/online sync state for the
+// installed desktop client. Hosted SSH sessions do not implement
+// DesktopSyncSession.
+type DesktopSyncState struct {
+	OfflineLocked     bool   // true when --offline or MR_OFFLINE is active
+	SyncEnabled       bool   // true only after explicit user opt-in (and not offline-locked)
+	Remembered        bool   // true when user explicitly opted to remember sync across launches
+	ConfigCorrupt     bool   // true when profile.sync.json was corrupt/unsupported (failed closed to OFF)
+	ServerURL         string // configured sync server origin (e.g. https://play.0xnorin.app)
+	HasSavedCode      bool   // true when a valid profile.code exists locally on disk
+	PendingOutboxRuns int    // unsynced runs waiting in profile.outbox.json
+	PendingOutboxImgs int    // unsynced images waiting in profile.outbox.json
+	RotateSavePending bool   // true when server rotated the Save Code but local persistence failed
+}
+
+// DesktopSyncSession is implemented by the installed desktop remote sync
+// client so the Profile UI can drive explicit opt-in, remembered-sync
+// preference, pre-upload outbox confirmation, and non-destructive sync
+// disable without importing HTTP packages into internal/profile.
+type DesktopSyncSession interface {
+	Session
+	DesktopSyncState() DesktopSyncState
+	SyncEpoch() uint64
+
+	CreateDesktop(ctx context.Context, nickname string, remember, includeOutbox bool) (CreateResult, error)
+	ResumeDesktop(ctx context.Context, remember, includeOutbox bool) (Snapshot, error)
+	VerifyExistingCode(ctx context.Context, rawCode string) (Snapshot, error)
+	LinkExistingDesktop(ctx context.Context, rawCode string, remember, includeOutbox bool) (Snapshot, error)
+	SetRememberSync(remember bool) error
+	DisableSync() error
+	RetrySaveRotatedCode() error
+	ConfirmManualRotatedCodeBackup() error
 }
 
 // Provider mints one isolated Session per SSH connection (or desktop process).

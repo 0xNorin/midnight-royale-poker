@@ -3,12 +3,18 @@ package ui
 import (
 	tea "charm.land/bubbletea/v2"
 	"midnight-royale/internal/art"
+	"midnight-royale/internal/sfw"
 	"testing"
 )
 
 func fixture() *Model {
 	scene := testArt(96, 72, "▀")
-	a := &Assets{Art: map[string]*art.Art{}, Faces: map[string]*art.Art{}}
+	a := &Assets{
+		Art:           map[string]*art.Art{},
+		Faces:         map[string]*art.Art{},
+		ArtPackSHA256: sfw.DefaultArtPackSHA256,
+		SFWPolicy:     sfw.DefaultPolicy(),
+	}
 	for _, n := range []string{"amy", "chloe", "ruby", "jenny", "sophie", "vanessa", "candy", "roxanne", "tiffany", "scarlett", "victoria", "electra"} {
 		for i := 1; i <= 5; i++ {
 			a.Art[artKey(n, i)] = scene

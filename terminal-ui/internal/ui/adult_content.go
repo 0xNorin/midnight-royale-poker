@@ -2,23 +2,92 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"midnight-royale/internal/cell"
 	"midnight-royale/internal/run"
+	"midnight-royale/internal/sfw"
 )
 
 const (
-	adultContentScreen   = "adult-content"
-	adultContentTitle    = "ADULT CONTENT — 18+"
-	adultContentCopy     = "Midnight Royale contains stylized pixel-art nudity and adult themes. It does not depict explicit sexual acts. This game is intended for adults aged 18 and over."
-	adultContentContinue = "I am 18 or older — Continue"
+	adultContentScreen = "adult-content"
+	checkInHeading     = "C H E C K   I N"
+	checkInSubheading  = "Choose your artwork"
+	checkInSFWName     = "SFW    Safe for work"
+	checkInSFWDesc     = "Covered artwork"
+	checkInSFWQuote    = `"Strictly business, then?"`
+	checkInNSFWName    = "NSFW   Not safe for work"
+	checkInNSFWDesc    = "Nudity & adult themes"
+	checkInNSFWQuote   = `"I'll tell room service to knock."`
+	checkInContinue    = "[ Enter ]  I am 18+  ·  Continue"
+	checkInContinueASC = "[ Enter ]  I am 18+  -  Continue"
+
 	// adultContentQuietGap distinguishes held/buffered title-screen Enter/Space
 	// repeats from a deliberate keypress on legacy terminals and SSH clients
 	// that do not report key-release events.
 	adultContentQuietGap = 250 * time.Millisecond
 )
+
+type checkInSize struct {
+	W, H, N int
+}
+
+// Approved responsive Check-in sizes: pick the largest panel that fits both
+// dimensions and center it inside the viewport.
+var checkInSizes = []checkInSize{
+	{100, 35, 56},
+	{104, 36, 60},
+	{120, 40, 68},
+	{132, 46, 80},
+}
+
+// Eight animation timestamps in ms: 0, 70, 150, 230, 310, 390, 480, 570.
+// Frame 0 is neutral SFW; frames 1..8 correspond to these 8 timestamps, and
+// frame 8 is held until focus returns to SFW or Check-in closes.
+var checkInWinkThresholds = [...]time.Duration{
+	0,
+	70 * time.Millisecond,
+	150 * time.Millisecond,
+	230 * time.Millisecond,
+	310 * time.Millisecond,
+	390 * time.Millisecond,
+	480 * time.Millisecond,
+	570 * time.Millisecond,
+}
+
+type checkInAnimMsg struct {
+	Gen uint64
+}
+
+type checkInCacheKey struct {
+	w, h    int
+	ascii   bool
+	hoverID string
+	choice  sfw.Mode
+	failure string
+	focus   int
+	step    int
+	hasArt  bool
+}
+
+func checkInDim(w, h int) checkInSize {
+	for i := len(checkInSizes) - 1; i >= 0; i-- {
+		s := checkInSizes[i]
+		if w >= s.W && h >= s.H {
+			return s
+		}
+	}
+	return checkInSizes[0]
+}
+
+func checkInPositions(h int) (top, low, accept, exitRow int) {
+	return h/2 - 5, h / 2, h - 7, h - 4
+}
 
 func (m *Model) now() time.Time {
 	if m.nowFunc != nil {
@@ -40,16 +109,18 @@ func (m *Model) initAdultContent(requestedScreen string) {
 	if requestedScreen == "opening" {
 		m.adultContentTarget = "collection"
 	}
+	// Always start Check-in focused on SFW; old 18+ records never silently
+	// enable NSFW or skip the artwork choice on a new game launch.
+	m.checkInChoice = sfw.ModeSFW
+	m.checkInStep = 0
 	if m.Config.AdultContentAccepted {
 		return
 	}
+	m.ArtworkMode = sfw.ModeSFW
 	m.adultContentPending = true
 	if m.Config.AdultContent != nil {
-		accepted, err := m.Config.AdultContent.Status()
-		if err != nil {
+		if _, err := m.Config.AdultContent.Status(); err != nil {
 			m.adultContentFailure = "load"
-		} else if accepted {
-			m.markAdultContentAccepted()
 		}
 	}
 	if m.adultContentPending && requestedScreen != "opening" {
@@ -63,6 +134,34 @@ func (m *Model) markAdultContentAccepted() {
 	m.adultContentPending = false
 	m.adultContentFailure = ""
 	m.adultContentInputBlocked = false
+	m.stopCheckInAnim()
+}
+
+// startupGateCleared reports whether the player has finished the launch flow
+// (left the title screen and cleared Check-in + 18+ confirmation).
+// Explicitly remembered desktop sync must never start while this is false.
+func (m *Model) startupGateCleared() bool {
+	if m.adultContentPending {
+		return false
+	}
+	switch m.Screen {
+	case "", "opening", adultContentScreen, exitScreen:
+		return false
+	default:
+		return true
+	}
+}
+
+// notifyStartupReady fires Config.OnStartupReady at most once after the
+// startup gate clears. Age, artwork-mode, and sync consent stay independent.
+func (m *Model) notifyStartupReady() {
+	if m.startupReadyFired || !m.startupGateCleared() {
+		return
+	}
+	m.startupReadyFired = true
+	if m.Config.OnStartupReady != nil {
+		m.Config.OnStartupReady()
+	}
 }
 
 func (m *Model) showAdultContentAfterOpening() {
@@ -70,6 +169,8 @@ func (m *Model) showAdultContentAfterOpening() {
 		m.goScreen("collection")
 		return
 	}
+	m.checkInChoice = sfw.ModeSFW
+	m.stopCheckInAnim()
 	m.goScreen(adultContentScreen)
 	// Legacy terminals and SSH clients often do not emit KeyReleaseMsg. Block
 	// immediate buffered/held Enter or Space repeats from the title screen until
@@ -78,15 +179,148 @@ func (m *Model) showAdultContentAfterOpening() {
 	m.adultContentBlockedAt = m.now()
 }
 
+func (m *Model) stopCheckInAnim() {
+	m.checkInAnimGen++
+	m.checkInAnimPending = false
+	m.checkInStep = 0
+	m.checkInCache = nil
+}
+
+func (m *Model) suspendCheckInAnim() {
+	if m.checkInAnimPending {
+		m.checkInAnimGen++
+		m.checkInAnimPending = false
+	}
+	m.checkInCache = nil
+}
+
+func (m *Model) selectCheckInChoice(choice sfw.Mode) {
+	if m.adultContentFailure != "" || !m.fitsMinimum() {
+		return
+	}
+	m.adultContentInputBlocked = false
+	if choice == m.checkInChoice {
+		return
+	}
+	m.checkInChoice = choice
+	m.checkInAnimGen++
+	m.checkInAnimPending = false
+	m.checkInCache = nil
+	if choice == sfw.ModeSFW {
+		m.checkInStep = 0
+		return
+	}
+	if m.Config.ReducedMotion {
+		m.checkInStep = len(checkInWinkThresholds) // static final frame (8)
+		return
+	}
+	m.checkInStep = 1
+	m.checkInAnimStart = m.now()
+}
+
+func (m *Model) checkInStepForElapsed(elapsed time.Duration) int {
+	step := 1
+	for i := 1; i < len(checkInWinkThresholds); i++ {
+		if elapsed >= checkInWinkThresholds[i] {
+			step = i + 1
+		}
+	}
+	return step
+}
+
+func (m *Model) scheduleCheckInTick(delay time.Duration) tea.Cmd {
+	m.checkInAnimGen++
+	m.checkInAnimPending = true
+	msg := checkInAnimMsg{Gen: m.checkInAnimGen}
+	if m.checkInAnimTickFunc != nil {
+		return m.checkInAnimTickFunc(delay, msg)
+	}
+	return tea.Tick(delay, func(time.Time) tea.Msg { return msg })
+}
+
+func (m *Model) checkInAnimCommand() tea.Cmd {
+	if m.Screen != adultContentScreen || m.adultContentFailure != "" {
+		if m.checkInAnimPending {
+			m.suspendCheckInAnim()
+		}
+		return nil
+	}
+	if !m.fitsMinimum() || m.unfocused {
+		m.suspendCheckInAnim()
+		return nil
+	}
+	if m.checkInChoice != sfw.ModeNSFW {
+		if m.checkInAnimPending || m.checkInStep != 0 {
+			m.stopCheckInAnim()
+		}
+		return nil
+	}
+	maxStep := len(checkInWinkThresholds)
+	if m.Config.ReducedMotion {
+		m.checkInStep = maxStep
+		m.checkInAnimPending = false
+		return nil
+	}
+	if m.checkInStep >= maxStep {
+		m.checkInAnimPending = false
+		return nil
+	}
+	if m.checkInAnimPending {
+		return nil
+	}
+	elapsed := max(0, m.now().Sub(m.checkInAnimStart))
+	step := m.checkInStepForElapsed(elapsed)
+	m.checkInStep = step
+	if step >= maxStep {
+		return nil
+	}
+	wait := checkInWinkThresholds[step] - elapsed
+	if wait < time.Millisecond {
+		wait = time.Millisecond
+	}
+	return m.scheduleCheckInTick(wait)
+}
+
+func (m *Model) advanceCheckInAnim(msg checkInAnimMsg) tea.Cmd {
+	if msg.Gen != m.checkInAnimGen || !m.checkInAnimPending {
+		return nil
+	}
+	m.checkInAnimPending = false
+	if m.Screen != adultContentScreen || m.adultContentFailure != "" || m.checkInChoice != sfw.ModeNSFW || !m.fitsMinimum() || m.unfocused {
+		return nil
+	}
+	maxStep := len(checkInWinkThresholds)
+	if m.Config.ReducedMotion {
+		m.checkInStep = maxStep
+		return nil
+	}
+	elapsed := max(0, m.now().Sub(m.checkInAnimStart))
+	step := m.checkInStepForElapsed(elapsed)
+	m.checkInStep = step
+	if step >= maxStep {
+		return nil
+	}
+	wait := checkInWinkThresholds[step] - elapsed
+	if wait < time.Millisecond {
+		wait = time.Millisecond
+	}
+	return m.scheduleCheckInTick(wait)
+}
+
 func (m *Model) acceptAdultContent() {
 	if m.Config.AdultContent == nil {
 		m.adultContentFailure = "save"
+		m.AdultContentFocus = 0
+		m.checkInCache = nil
 		return
 	}
 	if err := m.Config.AdultContent.Accept(); err != nil {
 		m.adultContentFailure = "save"
+		m.AdultContentFocus = 0
+		m.checkInCache = nil
 		return
 	}
+	m.ArtworkMode = m.checkInChoice
 	m.markAdultContentAccepted()
 	m.enterAdultContentTarget()
 }
@@ -106,26 +340,26 @@ func (m *Model) activateAdultContentPrimary() {
 func (m *Model) retryAdultContent() {
 	if m.Config.AdultContent == nil {
 		m.adultContentFailure = "save"
+		m.AdultContentFocus = 0
+		m.checkInCache = nil
 		return
 	}
 	if m.adultContentFailure == "save" {
 		m.acceptAdultContent()
 		return
 	}
-	accepted, err := m.Config.AdultContent.Status()
-	if err != nil {
+	if _, err := m.Config.AdultContent.Status(); err != nil {
 		m.adultContentFailure = "load"
+		m.AdultContentFocus = 0
+		m.checkInCache = nil
 		return
 	}
-	if accepted {
-		m.markAdultContentAccepted()
-		m.enterAdultContentTarget()
-		return
-	}
-	// The store is readable and no record exists. Return to the ordinary
-	// confirmation; Retry itself never counts as acceptance.
+	// The store is now readable. Always return to Check-in with SFW focused;
+	// Retry itself never counts as acceptance and never skips the artwork choice.
 	m.adultContentFailure = ""
 	m.AdultContentFocus = 0
+	m.checkInChoice = sfw.ModeSFW
+	m.stopCheckInAnim()
 	m.adultContentInputBlocked = true
 	m.adultContentBlockedAt = m.now()
 }
@@ -172,13 +406,42 @@ func (m *Model) adultContentKey(key string, repeat bool) {
 		}
 		return
 	}
+	// Below minimum size only the resize warning is visible: never mutate
+	// selection or confirm choices while the screen is hidden.
+	if !m.fitsMinimum() {
+		return
+	}
+	if m.adultContentFailure != "" {
+		switch key {
+		case "tab", "shift+tab", "left", "right", "up", "down":
+			m.adultContentInputBlocked = false
+			m.AdultContentFocus = 1 - m.AdultContentFocus
+		case "enter", "space":
+			if m.adultContentInputBlocked {
+				now := m.now()
+				if !m.adultContentBlockedAt.IsZero() && now.Sub(m.adultContentBlockedAt) >= adultContentQuietGap {
+					m.adultContentInputBlocked = false
+				} else {
+					m.adultContentBlockedAt = now
+					return
+				}
+			}
+			if m.AdultContentFocus == 1 {
+				m.QuitRequested = true
+			} else {
+				m.activateAdultContentPrimary()
+			}
+		}
+		return
+	}
+
 	switch key {
-	case "tab", "right", "down":
-		m.adultContentInputBlocked = false
-		m.AdultContentFocus = (m.AdultContentFocus + 1) % 2
-	case "shift+tab", "left", "up":
-		m.adultContentInputBlocked = false
-		m.AdultContentFocus = (m.AdultContentFocus + 1) % 2
+	case "tab", "shift+tab", "left", "right", "up", "down":
+		if m.checkInChoice == sfw.ModeSFW {
+			m.selectCheckInChoice(sfw.ModeNSFW)
+		} else {
+			m.selectCheckInChoice(sfw.ModeSFW)
+		}
 	case "enter", "space":
 		if m.adultContentInputBlocked {
 			now := m.now()
@@ -189,45 +452,396 @@ func (m *Model) adultContentKey(key string, repeat bool) {
 				return
 			}
 		}
-		if m.AdultContentFocus == 1 {
-			m.QuitRequested = true
-		} else {
-			m.activateAdultContentPrimary()
-		}
+		m.activateAdultContentPrimary()
 	}
 }
 
-func (m *Model) adultContent(c *Canvas, t Theme) {
-	panelW := min(86, m.W-12)
-	panelH := 17
-	x := (m.W - panelW) / 2
-	y := max(3, (m.H-panelH)/2)
-	c.panel(x, y, panelW, panelH, t)
-	c.center(y+2, paint(adultContentTitle, t.Accent, t.Panel, true))
+// Check-in palette matching the approved checkin-mj prototype.
+var checkInPalette = map[byte]cell.Color{
+	' ': cell.Hex("#0D101C"),
+	'.': cell.Hex("#1B1B2C"),
+	'+': cell.Hex("#514054"),
+	'g': cell.Hex("#9B7951"),
+	'G': cell.Hex("#DDB979"),
+	'L': cell.Hex("#FFE1A1"),
+	'w': cell.Hex("#F3EDDE"),
+	'h': cell.Hex("#ABA6B7"),
+	'P': cell.Hex("#F692B5"),
+	'r': cell.Hex("#E4567D"),
+	'R': cell.Hex("#A92E58"),
+}
 
-	body := adultContentCopy
+// Hotel service bell half-block pixel rows (15x10 samples -> 15x5 cells).
+var checkInBellRows = [10]string{
+	"      GLG      ",
+	"       g       ",
+	"     LLLGG     ",
+	"   gLLLGGGgg   ",
+	"  gLLGGGGGggg  ",
+	"  GLGGGGggggg  ",
+	" gGGGGgggggggg ",
+	"LLLLLLLLLLLLLLL",
+	"  RRRRRRRRRRR  ",
+	" rRRRRRRRRRRRR ",
+}
+
+var checkInBellASCII = [5]string{
+	"      ===      ",
+	"     /   \\     ",
+	"   _/_____\\_   ",
+	"  /=========\\  ",
+	"  [_________]  ",
+}
+
+func (m *Model) adultContent(c *Canvas, t Theme) {
+	dim := checkInDim(m.W, m.H)
+	ox := (m.W - dim.W) / 2
+	oy := (m.H - dim.H) / 2
+
+	step := 0
+	if m.adultContentFailure == "" && m.checkInChoice == sfw.ModeNSFW {
+		step = m.checkInStep
+		if m.Config.ReducedMotion {
+			step = len(checkInWinkThresholds)
+		}
+	}
+
+	var spriteHasArt bool
+	if m.Assets != nil && m.Assets.CheckIn != nil && m.Assets.CheckIn.Sprite(dim.N) != nil {
+		spriteHasArt = true
+	}
+
+	wantKey := checkInCacheKey{
+		w:       m.W,
+		h:       m.H,
+		ascii:   m.Config.ASCII,
+		hoverID: c.HoverID,
+		choice:  m.checkInChoice,
+		failure: m.adultContentFailure,
+		focus:   m.AdultContentFocus,
+		step:    step,
+		hasArt:  spriteHasArt,
+	}
+
+	// Fast differential portrait update: when only the animation step changed
+	// during the 570 ms wink, reuse the cached panel and rewrite ONLY the
+	// changed portrait cells.
+	if m.checkInCache != nil && !m.Config.ASCII && spriteHasArt {
+		prev := m.checkInCacheMeta
+		sameChrome := prev.w == wantKey.w && prev.h == wantKey.h &&
+			prev.ascii == wantKey.ascii && prev.hoverID == wantKey.hoverID &&
+			prev.choice == wantKey.choice && prev.failure == wantKey.failure &&
+			prev.focus == wantKey.focus && prev.hasArt == wantKey.hasArt
+		if sameChrome && len(m.checkInCache.Cells) == len(c.Cells) {
+			copy(c.Cells, m.checkInCache.Cells)
+			c.Hits = append(c.Hits[:0], m.checkInCache.Hits...)
+			if prev.step != step {
+				sp := m.Assets.CheckIn.Sprite(dim.N)
+				px := ox + 4
+				py := oy + dim.H - 3 - dim.N/2
+				// Restore cells touched by previous delta back to BaseCells.
+				if prev.step > 0 && len(sp.Deltas) > 0 {
+					oldIdx := min(prev.step-1, len(sp.Deltas)-1)
+					for _, p := range sp.Deltas[oldIdx] {
+						xx := px + int(p.X)
+						yy := py + int(p.Y)
+						if xx >= 0 && xx < c.W && yy >= 0 && yy < c.H {
+							c.Cells[yy*c.W+xx] = sp.BaseCells[int(p.Y)*sp.Side+int(p.X)]
+						}
+					}
+				}
+				// Apply ONLY the new step's sparse delta cells.
+				if step > 0 && len(sp.Deltas) > 0 {
+					newIdx := min(step-1, len(sp.Deltas)-1)
+					for _, p := range sp.Deltas[newIdx] {
+						xx := px + int(p.X)
+						yy := py + int(p.Y)
+						if xx >= 0 && xx < c.W && yy >= 0 && yy < c.H {
+							c.Cells[yy*c.W+xx] = p.Cell
+						}
+					}
+				}
+				copy(m.checkInCache.Cells, c.Cells)
+				m.checkInCacheMeta.step = step
+			}
+			return
+		}
+	}
+
+	W, H, N := dim.W, dim.H, dim.N
+	bgHex := "#0D101C"
+	panelHex := "#1B1B2C"
+	unselectedHex := "#514054"
+	brassHex := "#9B7951"
+	goldHex := "#DDB979"
+	brightGoldHex := "#FFE1A1"
+	creamHex := "#F3EDDE"
+	mutedHex := "#ABA6B7"
+	pinkHex := "#F692B5"
+
+	put := func(x, y int, s, fg, bg string, bold bool) {
+		c.putStyled(ox+x, oy+y, s, fg, bg, bold)
+	}
+	drawBox := func(x, y, w, h int, fg, fill string, rounded bool) {
+		var tl, tr, bl, br string
+		hz := '─'
+		vt := "│"
+		if m.Config.ASCII {
+			tl, tr, bl, br, hz, vt = "+", "+", "+", "+", '-', "|"
+		} else if rounded {
+			tl, tr, bl, br = "╭", "╮", "╰", "╯"
+		} else {
+			tl, tr, bl, br = "┌", "┐", "└", "┘"
+		}
+		c.fill(ox+x+1, oy+y+1, max(0, w-2), max(0, h-2), fill)
+		put(x, y, tl, fg, fill, false)
+		c.putRepeat(ox+x+1, oy+y, hz, max(0, w-2), fg, fill, false)
+		put(x+w-1, y, tr, fg, fill, false)
+		put(x, y+h-1, bl, fg, fill, false)
+		c.putRepeat(ox+x+1, oy+y+h-1, hz, max(0, w-2), fg, fill, false)
+		put(x+w-1, y+h-1, br, fg, fill, false)
+		for iy := y + 1; iy < y+h-1; iy++ {
+			put(x, iy, vt, fg, fill, false)
+			put(x+w-1, iy, vt, fg, fill, false)
+		}
+	}
+
+	// Outer Midnight Royale hotel frame.
+	drawBox(1, 1, W-2, H-2, goldHex, panelHex, true)
+	put(5, 1, "  M I D N I G H T   R O Y A L E  ", brightGoldHex, panelHex, true)
+	put(W-14, 1, "  18+  ", brightGoldHex, panelHex, true)
+
+	// Left portrait frame with brass corner ornaments and bottom rail.
+	drawBox(3, 2, N+2, H-4, brassHex, panelHex, false)
+	diamond := m.sym("♦", "*")
+	heart := m.sym("♥", "*")
+	sparkle := m.sym("✦", "*")
+	hzCorner := m.sym("─", "-")
+	vtCorner := m.sym("│", "|")
+	for _, xc := range [2][2]int{{3, 1}, {N + 4, -1}} {
+		for _, yc := range [2][2]int{{2, 1}, {H - 3, -1}} {
+			x, dx := xc[0], xc[1]
+			y, dy := yc[0], yc[1]
+			put(x, y, diamond, goldHex, panelHex, false)
+			put(x+dx, y, hzCorner, brightGoldHex, panelHex, false)
+			put(x+2*dx, y, hzCorner, goldHex, panelHex, false)
+			put(x, y+dy, vtCorner, goldHex, panelHex, false)
+		}
+	}
+
+	if m.Config.ASCII {
+		// ASCII fallback renders clean framed concierge emblem with zero half-blocks.
+		midX := 4 + N/2
+		midY := H / 2
+		centerPortrait := func(y int, s, fg string, bold bool) {
+			put(midX-len(s)/2, y, s, fg, panelHex, bold)
+		}
+		centerPortrait(midY-4, "+--------------------+", brassHex, false)
+		centerPortrait(midY-3, "|   NIGHT CONCIERGE  |", brightGoldHex, true)
+		centerPortrait(midY-2, "|   HOTEL CHECK IN   |", goldHex, false)
+		centerPortrait(midY-1, "+--------------------+", brassHex, false)
+		if m.adultContentFailure != "" {
+			centerPortrait(midY+1, "[ Verification needed ]", t.Bad, true)
+		} else if m.checkInChoice == sfw.ModeNSFW {
+			centerPortrait(midY+1, "[ NSFW selected ]", pinkHex, true)
+		} else {
+			centerPortrait(midY+1, "[ SFW default ]", brightGoldHex, true)
+		}
+		centerPortrait(midY+3, "(ASCII mode)", mutedHex, false)
+	} else if spriteHasArt {
+		sp := m.Assets.CheckIn.Sprite(N)
+		sp.Draw(c.Cells, c.W, c.H, ox+4, oy+H-3-N/2, step)
+	} else {
+		// Minimal fallback for lightweight unit fixtures without checkin.pack.
+		midX := 4 + N/2
+		midY := H / 2
+		label := "NIGHT CONCIERGE"
+		put(midX-len(label)/2, midY, label, goldHex, panelHex, true)
+	}
+
+	rail := "  " + diamond + "  " + heart + "  " + diamond + "  "
+	put(N/2-1, H-3, rail, goldHex, panelHex, false)
+
+	// Right column centered at cx = (W + N + 4) / 2.
+	cx := (W + N + 4) / 2
+	mid := func(y int, s, fg, bg string, bold bool) {
+		put(cx-cell.PlainWidth(s)/2, y, s, fg, bg, bold)
+	}
+
+	// Hotel service bell.
+	by := max(2, (H/2-14)/2)
+	if m.Config.ASCII {
+		for yy, row := range checkInBellASCII {
+			fg := goldHex
+			if yy == 4 {
+				fg = "#A92E58"
+			}
+			put(cx-7, by+yy, row, fg, panelHex, yy == 0 || yy == 3)
+		}
+	} else {
+		for yy := range 5 {
+			cy := oy + by + yy
+			if cy < 0 || cy >= c.H {
+				continue
+			}
+			topRow := checkInBellRows[yy*2]
+			botRow := checkInBellRows[yy*2+1]
+			for xx := range 15 {
+				px := ox + cx - 7 + xx
+				if px < 0 || px >= c.W {
+					continue
+				}
+				tc, bc := topRow[xx], botRow[xx]
+				if tc == ' ' {
+					tc = '.'
+				}
+				if bc == ' ' {
+					bc = '.'
+				}
+				c.Cells[cy*c.W+px] = cell.Cell{
+					Rune: '▀',
+					FG:   checkInPalette[tc],
+					BG:   checkInPalette[bc],
+				}
+			}
+		}
+	}
+	put(cx-11, by+2, diamond, brassHex, panelHex, false)
+	put(cx+10, by+1, sparkle, brassHex, panelHex, false)
+
+	mid(by+6, checkInHeading, brightGoldHex, panelHex, true)
+
+	top, low, accept, exitRow := checkInPositions(H)
+
 	if m.adultContentFailure != "" {
+		// Fail-closed persistence error state inside the Check-in right column.
 		operation := "loaded"
 		if m.adultContentFailure == "save" {
 			operation = "saved"
 		}
-		body = fmt.Sprintf("Acceptance could not be %s safely. Adult content remains locked. Check access to the application user-data folder, then retry or exit.", operation)
-	}
-	lines := strings.Split(ansi.Wrap(body, panelW-8, ""), "\n")
-	for i, line := range lines {
-		c.put(x+4, y+5+i, paint(line, t.Text, t.Panel, false))
+		body := fmt.Sprintf("Acceptance could not be %s safely.\n\nAdult content remains locked.\n\nCheck access to the app user-data folder, then retry or exit.", operation)
+		errBoxW := min(35, max(24, W-(N+8)))
+		var wrapped []string
+		for _, para := range strings.Split(body, "\n") {
+			if para == "" {
+				wrapped = append(wrapped, "")
+				continue
+			}
+			wrapped = append(wrapped, strings.Split(ansi.Wrap(para, errBoxW, ""), "\n")...)
+		}
+		errTop := max(by+8, top)
+		for i, line := range wrapped {
+			if errTop+i < accept-1 {
+				mid(errTop+i, line, creamHex, panelHex, false)
+			}
+		}
+		retryLabel := "Retry"
+		exitLabel := "Exit"
+		retryW := len(retryLabel) + 2
+		exitW := len(exitLabel) + 2
+		gap := 4
+		ax := ox + cx - (retryW+gap+exitW)/2
+		ay := oy + accept + 1
+		pt := t
+		pt.Panel = panelHex
+		c.button(ax, ay, retryLabel, "adult-content-primary", m.AdultContentFocus == 0, pt)
+		c.button(ax+retryW+gap, ay, exitLabel, "adult-content-exit", m.AdultContentFocus == 1, pt)
+		hint := m.sym("↑ ↓  Choose       Esc  Exit", "Tab  Choose       Esc  Exit")
+		mid(exitRow, hint, mutedHex, panelHex, false)
+	} else {
+		mid(top-2, checkInSubheading, creamHex, panelHex, false)
+
+		options := [2]struct {
+			mode sfw.Mode
+			id   string
+			name string
+			desc string
+			y    int
+		}{
+			{sfw.ModeSFW, "checkin-sfw", checkInSFWName, checkInSFWDesc, top},
+			{sfw.ModeNSFW, "checkin-nsfw", checkInNSFWName, checkInNSFWDesc, low},
+		}
+		ptr := m.sym("▸", ">")
+		for _, opt := range options {
+			hot := m.checkInChoice == opt.mode
+			borderFg := unselectedHex
+			if hot {
+				borderFg = goldHex
+			}
+			drawBox(cx-17, opt.y, 35, 4, borderFg, panelHex, true)
+			prefix := "    "
+			rowFg, rowBg := creamHex, panelHex
+			if hot {
+				prefix = "  " + ptr + " "
+				rowFg, rowBg = bgHex, goldHex
+			}
+			rowText := prefix + opt.name
+			if pad := 33 - cell.PlainWidth(rowText); pad > 0 {
+				rowText += strings.Repeat(" ", pad)
+			}
+			put(cx-16, opt.y+1, rowText, rowFg, rowBg, hot)
+			descFg := mutedHex
+			if hot {
+				descFg = creamHex
+			}
+			put(cx-5, opt.y+2, opt.desc, descFg, panelHex, false)
+			c.hit(opt.id, ox+cx-17, oy+opt.y, 35, 4)
+		}
+
+		qy := (low + 4 + accept) / 2
+		if m.checkInChoice == sfw.ModeNSFW {
+			mid(qy, checkInNSFWQuote, pinkHex, panelHex, true)
+		} else {
+			mid(qy, checkInSFWQuote, brightGoldHex, panelHex, true)
+		}
+
+		divY := accept
+		if H >= 38 {
+			divY = accept - 1
+		}
+		divider := m.sym("─────────────   ♦   ─────────────", "-------------   *   -------------")
+		mid(divY, divider, brassHex, panelHex, false)
+
+		contLabel := checkInContinue
+		if m.Config.ASCII {
+			contLabel = checkInContinueASC
+		}
+		contFg, contBg := goldHex, panelHex
+		if c.HoverID == "adult-content-primary" {
+			contFg, contBg = bgHex, goldHex
+		}
+		contW := cell.PlainWidth(contLabel)
+		contX := cx - contW/2
+		put(contX, accept+1, contLabel, contFg, contBg, true)
+		c.hit("adult-content-primary", ox+cx-17, oy+accept+1, 35, 1)
+
+		chooseHint := m.sym("↑ ↓  Choose", "Up/Down Choose")
+		exitHint := "Esc  Exit"
+		gapStr := "       "
+		if m.Config.ASCII {
+			gapStr = "    "
+		}
+		totalW := cell.PlainWidth(chooseHint) + len(gapStr) + cell.PlainWidth(exitHint)
+		fx := cx - totalW/2
+		put(fx, exitRow, chooseHint+gapStr, mutedHex, panelHex, false)
+		exitX := fx + cell.PlainWidth(chooseHint) + len(gapStr)
+		exitFg, exitBg := mutedHex, panelHex
+		if c.HoverID == "adult-content-exit" {
+			exitFg, exitBg = bgHex, goldHex
+		}
+		put(exitX, exitRow, exitHint, exitFg, exitBg, c.HoverID == "adult-content-exit")
+		c.hit("adult-content-exit", ox+exitX, oy+exitRow, cell.PlainWidth(exitHint), 1)
 	}
 
-	primary := adultContentContinue
-	if m.adultContentFailure != "" {
-		primary = "Retry"
+	if !m.Config.ASCII && spriteHasArt {
+		m.checkInCache = &Canvas{
+			W:     c.W,
+			H:     c.H,
+			Cells: slices.Clone(c.Cells),
+			Hits:  slices.Clone(c.Hits),
+		}
+		m.checkInCacheMeta = wantKey
+	} else {
+		m.checkInCache = nil
 	}
-	primaryW := ansi.StringWidth(primary) + 2
-	exitW := ansi.StringWidth("Exit") + 2
-	gap := 4
-	actionsX := x + (panelW-primaryW-gap-exitW)/2
-	actionsY := y + panelH - 5
-	c.button(actionsX, actionsY, primary, "adult-content-primary", m.AdultContentFocus == 0, t)
-	c.button(actionsX+primaryW+gap, actionsY, "Exit", "adult-content-exit", m.AdultContentFocus == 1, t)
-	c.center(y+panelH-2, paint("Tab / arrows: Choose · Enter: Confirm · Esc: Exit", t.Muted, t.Panel, false))
 }

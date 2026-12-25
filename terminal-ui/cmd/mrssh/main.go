@@ -55,7 +55,7 @@ func resolveVersion() string {
 			return v
 		}
 	}
-	return "2.4.0"
+	return "2.5.0"
 }
 
 func run(args []string) error {
@@ -202,6 +202,9 @@ func run(args []string) error {
 		return err
 	}
 	if err := a.LoadPoses(assets.Poses); err != nil {
+		return err
+	}
+	if err := a.LoadCheckIn(assets.CheckIn); err != nil {
 		return err
 	}
 	if *validateAssets {

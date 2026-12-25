@@ -5,6 +5,7 @@ import (
 
 	"midnight-royale/internal/art"
 	"midnight-royale/internal/progress"
+	"midnight-royale/internal/sfw"
 )
 
 type galleryEntry struct {
@@ -168,7 +169,11 @@ func (m *Model) galleryArtwork(entry galleryEntry) (*art.Art, bool) {
 	if !ok || m.Assets == nil {
 		return nil, false
 	}
-	image := m.Assets.Art[artKey(ch.ID, entry.Image)]
+	dec := m.sceneSFWDecision(ch.ID, entry.Image)
+	if dec.Kind == sfw.DecisionOpaqueCover {
+		return nil, false
+	}
+	image := m.Assets.Art[artKey(ch.ID, dec.DisplayStage)]
 	return image, image != nil
 }
 
@@ -254,8 +259,11 @@ func (m *Model) galleryDetail(c *Canvas, t Theme) {
 		stage = "VICTORY"
 	}
 	c.center(2, paint(fmt.Sprintf("%s · IMAGE %02d · %s", ch.Name, entry.Image, stage), t.Accent, t.BG, true))
-	if image, available := m.galleryArtwork(entry); available {
-		m.paintPortrait(c, t, image, m.GalleryScroll, m.galleryGeometry())
+	dec := m.sceneSFWDecision(ch.ID, entry.Image)
+	if dec.Kind == sfw.DecisionOpaqueCover {
+		m.paintOpaqueSFWCover(c, t, m.galleryGeometry())
+	} else if _, available := m.galleryArtwork(entry); available {
+		m.paintScenePortrait(c, t, ch.ID, entry.Image, m.GalleryScroll, m.galleryGeometry())
 	} else {
 		c.center(13, paint("Artwork unavailable", t.Accent, t.BG, true))
 		c.center(15, paint("Artwork is not available yet.", t.Text, t.BG, false))

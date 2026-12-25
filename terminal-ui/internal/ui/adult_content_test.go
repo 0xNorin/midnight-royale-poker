@@ -7,6 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"midnight-royale/internal/sfw"
 )
 
 type adultContentAccessFixture struct {
@@ -52,9 +54,9 @@ func TestFirstLaunchGatePrecedesDirectArtwork(t *testing.T) {
 	if m.Screen != "adult-content" {
 		t.Fatalf("first unaccepted screen = %q, want adult-content", m.Screen)
 	}
-	view := m.View().Content
-	if !strings.Contains(view, "ADULT CONTENT — 18+") {
-		t.Fatal("first-launch warning is missing")
+	view := ansi.Strip(m.View().Content)
+	if !strings.Contains(view, checkInHeading) || !strings.Contains(view, checkInSFWName) {
+		t.Fatal("Check-in screen heading or SFW option is missing")
 	}
 	if strings.Contains(view, "Jenny") {
 		t.Fatal("character content rendered before acceptance")
@@ -82,7 +84,7 @@ func TestAcceptedAdultContentPreservesDeveloperScreenShortcuts(t *testing.T) {
 	}
 }
 
-func TestFirstRunIntroInputIsConsumedAndRestartSkipsGate(t *testing.T) {
+func TestFirstRunIntroInputIsConsumedAndRestartStillShowsCheckInSFW(t *testing.T) {
 	access := &adultContentAccessFixture{}
 	m := New(Config{Screen: "opening", DisableSave: true, AdultContent: access}, fixture().Assets)
 	adultContentWindowSize(m, 104, 40)
@@ -94,20 +96,37 @@ func TestFirstRunIntroInputIsConsumedAndRestartSkipsGate(t *testing.T) {
 	_, _ = m.Update(adultContentKeyMsg(tea.KeyEnter, false))
 	_, _ = m.Update(adultContentKeyMsg(tea.KeyEnter, true))
 	if access.acceptCall != 0 || m.Screen != adultContentScreen {
-		t.Fatal("carried or repeated intro input accepted the warning")
+		t.Fatal("carried or repeated intro input accepted Check-in")
 	}
 
 	_, _ = m.Update(tea.KeyReleaseMsg(tea.Key{Code: tea.KeyEnter}))
 	_, _ = m.Update(adultContentKeyMsg(tea.KeyEnter, false))
-	if access.acceptCall != 1 || m.Screen != "collection" {
-		t.Fatalf("fresh acceptance: calls=%d screen=%q", access.acceptCall, m.Screen)
+	if access.acceptCall != 1 || m.Screen != "collection" || m.ArtworkMode != sfw.ModeSFW {
+		t.Fatalf("fresh acceptance: calls=%d screen=%q mode=%v", access.acceptCall, m.Screen, m.ArtworkMode)
 	}
 
+	// Returning to the title screen within the SAME session does not re-show Check-in.
+	m.enterTitle()
+	press(m, "enter")
+	if m.Screen != "collection" {
+		t.Fatalf("same-session return from title re-opened %q, want collection", m.Screen)
+	}
+
+	// A brand-new launch with an already-accepted adult-content.json MUST STILL
+	// show Check-in with SFW focused by default (never silently skip or pick NSFW).
 	restarted := New(Config{Screen: "opening", DisableSave: true, AdultContent: access}, fixture().Assets)
 	adultContentWindowSize(restarted, 104, 40)
 	press(restarted, "enter")
-	if restarted.Screen != "collection" {
-		t.Fatalf("accepted restart did not skip gate: %q", restarted.Screen)
+	if restarted.Screen != adultContentScreen {
+		t.Fatalf("accepted restart skipped Check-in: screen=%q", restarted.Screen)
+	}
+	if restarted.checkInChoice != sfw.ModeSFW || restarted.ArtworkMode != sfw.ModeSFW {
+		t.Fatalf("accepted restart did not default to SFW: choice=%v mode=%v", restarted.checkInChoice, restarted.ArtworkMode)
+	}
+	_, _ = restarted.Update(tea.KeyReleaseMsg(tea.Key{Code: tea.KeyEnter}))
+	press(restarted, "enter")
+	if restarted.Screen != "collection" || restarted.ArtworkMode != sfw.ModeSFW {
+		t.Fatalf("confirmed restart: screen=%q mode=%v", restarted.Screen, restarted.ArtworkMode)
 	}
 }
 
@@ -120,19 +139,20 @@ func TestLegacyInputRequiresNavigationBeforeAcceptance(t *testing.T) {
 		press(m, "space")
 	}
 	if access.acceptCall != 0 {
-		t.Fatal("unmarked legacy repeat accepted the warning")
+		t.Fatal("unmarked legacy repeat accepted Check-in")
 	}
-	press(m, "right")
-	press(m, "left")
+	press(m, "down") // SFW -> NSFW
+	press(m, "up")   // NSFW -> SFW
 	press(m, "enter")
-	if access.acceptCall != 1 || m.Screen != "collection" {
-		t.Fatal("separate navigation and activation did not accept")
+	if access.acceptCall != 1 || m.Screen != "collection" || m.ArtworkMode != sfw.ModeSFW {
+		t.Fatalf("separate navigation and activation failed: calls=%d screen=%q mode=%v", access.acceptCall, m.Screen, m.ArtworkMode)
 	}
 }
 
 func TestAdultContentExitDoesNotSave(t *testing.T) {
 	access := &adultContentAccessFixture{}
 	m := New(Config{Screen: "select", DisableSave: true, AdultContent: access}, fixture().Assets)
+	adultContentWindowSize(m, 104, 40)
 	press(m, "esc")
 	if !m.QuitRequested {
 		t.Fatal("Escape did not request exit")
@@ -142,10 +162,10 @@ func TestAdultContentExitDoesNotSave(t *testing.T) {
 	}
 
 	m = New(Config{Screen: "select", DisableSave: true, AdultContent: access}, fixture().Assets)
-	press(m, "right")
-	press(m, "enter")
+	adultContentWindowSize(m, 104, 40)
+	click(m, findHit(t, m, "adult-content-exit"))
 	if !m.QuitRequested || access.acceptCall != 0 {
-		t.Fatal("Exit action did not quit without saving")
+		t.Fatal("Exit click did not quit without saving")
 	}
 }
 
@@ -231,14 +251,13 @@ func TestAdultContentExitRemainsAvailableBelowMinimum(t *testing.T) {
 		}
 	})
 
-	t.Run("exit action", func(t *testing.T) {
+	t.Run("q-key", func(t *testing.T) {
 		access := &adultContentAccessFixture{}
 		m := New(Config{Screen: "game", Demo: true, DisableSave: true, AdultContent: access}, fixture().Assets)
 		adultContentWindowSize(m, 80, 20)
-		press(m, "right")
-		press(m, "enter")
-		if !m.QuitRequested || access.acceptCall != 0 {
-			t.Fatalf("Exit action: quit=%v acceptance calls=%d", m.QuitRequested, access.acceptCall)
+		_, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'q', Text: "q"}))
+		if m.Screen != exitScreen || access.acceptCall != 0 {
+			t.Fatalf("q key below min: screen=%q calls=%d", m.Screen, access.acceptCall)
 		}
 	})
 
@@ -286,8 +305,9 @@ func TestEveryDirectScreenHonorsAdultContentGate(t *testing.T) {
 }
 
 func TestAdultContentLayoutFitsSupportedSizes(t *testing.T) {
-	for _, size := range [][2]int{{100, 35}, {104, 40}} {
-		m := New(Config{Screen: "game", Character: "jenny", DisableSave: true, AdultContent: &adultContentAccessFixture{}}, fixture().Assets)
+	a := realAssets(t).Clone()
+	for _, size := range [][2]int{{100, 35}, {104, 40}, {120, 40}, {132, 46}} {
+		m := New(Config{Screen: "game", Character: "jenny", DisableSave: true, AdultContent: &adultContentAccessFixture{}}, a)
 		m.resize(size[0], size[1])
 		view := m.View().Content
 		lines := strings.Split(view, "\n")
@@ -299,9 +319,18 @@ func TestAdultContentLayoutFitsSupportedSizes(t *testing.T) {
 				t.Fatalf("size %v row %d: width=%d", size, row, width)
 			}
 		}
-		plain := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(view), "│", " ")), " ")
-		for _, want := range []string{adultContentTitle, adultContentCopy, adultContentContinue, "Exit"} {
-			want = strings.Join(strings.Fields(want), " ")
+		plain := ansi.Strip(view)
+		for _, want := range []string{
+			checkInHeading,
+			checkInSubheading,
+			checkInSFWName,
+			checkInSFWDesc,
+			checkInNSFWName,
+			checkInNSFWDesc,
+			checkInSFWQuote,
+			checkInContinue,
+			"Esc  Exit",
+		} {
 			if !strings.Contains(plain, want) {
 				t.Fatalf("size %v missing %q", size, want)
 			}
@@ -349,8 +378,8 @@ func TestAdultContentLoadRetryRequiresDistinctConfirmation(t *testing.T) {
 			_, _ = m.Update(tea.KeyReleaseMsg(tea.Key{Code: tea.KeyEnter}))
 		}},
 		{name: "navigation", rearm: func(m *Model) {
-			press(m, "right")
-			press(m, "left")
+			press(m, "down")
+			press(m, "up")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

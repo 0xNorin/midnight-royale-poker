@@ -1,0 +1,10 @@
+terminal-ui/bin/
+terminal-ui/dist/
+terminal-ui/build/
+terminal-ui/.mrssh/
+terminal-ui/midnight-royale
+terminal-ui/midnight-royale.exe
+terminal-ui/mrssh
+terminal-ui/mrssh.exe
+*.log
+*.exe

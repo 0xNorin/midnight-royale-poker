@@ -35,6 +35,10 @@ const (
 	profileViewLocalCode
 	profileViewRotateReveal
 	profileViewDelete
+	profileViewDesktopOffline
+	profileViewDesktopLocal
+	profileViewDesktopResumeConfirm
+	profileViewDesktopOutboxConfirm
 )
 
 type profileReturnState struct {
@@ -64,7 +68,14 @@ type profileState struct {
 	mergeGuestWins   int
 	mergeGuestImages int
 
-	rotateToken string
+	rotateToken         string
+	rotateManualConfirm bool
+
+	rememberSync    bool   // explicit opt-in for future launches while confirming desktop sync
+	pendingAction   string // "create" or "link" awaiting old-outbox confirmation
+	pendingNickname string // buffered optional nickname for desktop create outbox confirmation
+	pendingLinkCode string // verified Save Code awaiting outbox choice; wiped on cancel/blur/close
+	pendingLinkNick string // verified nickname shown in outbox confirmation
 }
 
 // profileOpResultMsg supports asynchronous profile operations with strict
@@ -83,11 +94,47 @@ func (m *Model) profileAvailableOnScreen() bool {
 	return m.Profile != nil && !m.adultContentPending && (m.Screen == "collection" || m.Screen == "select")
 }
 
+func (m *Model) desktopSync() (profile.DesktopSyncSession, bool) {
+	if m.Config.Hosted || m.Profile == nil {
+		return nil, false
+	}
+	ds, ok := m.Profile.(profile.DesktopSyncSession)
+	return ds, ok
+}
+
+func displayServerHost(rawURL string) string {
+	u := strings.TrimSpace(rawURL)
+	u = strings.TrimPrefix(u, "https://")
+	u = strings.TrimPrefix(u, "http://")
+	u = strings.TrimRight(u, "/")
+	if u == "" {
+		return "play.0xnorin.app"
+	}
+	return u
+}
+
 func (m *Model) profileHeaderLabel() string {
 	if m.Profile == nil {
 		return ""
 	}
 	sep := m.sym("·", "-")
+	if ds, ok := m.desktopSync(); ok {
+		st := ds.DesktopSyncState()
+		if st.RotateSavePending {
+			return "P Profile " + sep + " Save new code"
+		}
+		if st.OfflineLocked {
+			return "P Profile " + sep + " Offline"
+		}
+		if !st.SyncEnabled {
+			return "P Profile " + sep + " Local"
+		}
+		nick := profile.SanitizeNicknameForRender(m.Profile.Snapshot().Nickname)
+		if nick != "" {
+			return "P Profile " + sep + " " + nick
+		}
+		return "P Profile " + sep + " Synced"
+	}
 	if !m.Profile.Available() {
 		return "Saves unavailable " + sep + " Guest only"
 	}
@@ -155,6 +202,27 @@ func (m *Model) openProfile() {
 			collectionHighScoresFocus: m.CollectionHighScoresFocus,
 		},
 	}
+	if ds, ok := m.desktopSync(); ok {
+		st := ds.DesktopSyncState()
+		switch {
+		case st.RotateSavePending:
+			m.profile.view = profileViewRotateReveal
+			m.profile.rotateToken = "rotate-unsaved"
+			m.profile.rotateManualConfirm = false
+			m.profile.revealedCode = ds.LocalSaveCode()
+			m.profile.revealBlocked = true
+			m.profile.revealAt = m.now()
+			m.profile.errMsg = "Local save failed. New code is active; old code is invalid."
+		case st.OfflineLocked:
+			m.profile.view = profileViewDesktopOffline
+		case st.SyncEnabled:
+			m.profile.view = profileViewSummary
+		default:
+			m.profile.view = profileViewDesktopLocal
+		}
+		m.openModal("profile")
+		return
+	}
 	switch {
 	case !m.Profile.Available():
 		m.profile.view = profileViewUnavailable
@@ -218,6 +286,7 @@ func (m *Model) clearProfileSensitiveInput() {
 	if m.Modal != "profile" {
 		return
 	}
+	m.profile.pendingLinkCode = ""
 	switch m.profile.view {
 	case profileViewEnterCode, profileViewDelete, profileViewCreateForm, profileViewNickname:
 		m.profile.input = ""
@@ -240,11 +309,69 @@ func (m *Model) profileMaskedInput() bool {
 	return m.profile.view == profileViewEnterCode || m.profile.view == profileViewDelete
 }
 
+func (m *Model) rememberToggleLabel(on bool) string {
+	if on {
+		return "Remember on launch: On"
+	}
+	return "Remember on launch: Off"
+}
+
 func (m *Model) profileButtons() []pauseItem {
 	switch m.profile.view {
 	case profileViewUnavailable:
 		return []pauseItem{
 			{"profile:back", "Back"},
+		}
+	case profileViewDesktopOffline:
+		var btns []pauseItem
+		if ds, ok := m.desktopSync(); ok && ds.DesktopSyncState().HasSavedCode {
+			btns = append(btns, pauseItem{"profile:view-local-code", "View local Save Code"})
+		}
+		btns = append(btns, pauseItem{"profile:back", "Back"})
+		return btns
+	case profileViewDesktopLocal:
+		var btns []pauseItem
+		if ds, ok := m.desktopSync(); ok && ds.DesktopSyncState().HasSavedCode {
+			btns = append(btns, pauseItem{"profile:desktop-resume-start", "Resume saved code"})
+		}
+		btns = append(btns,
+			pauseItem{"profile:create-start", "Create new profile"},
+			pauseItem{"profile:enter-start", "Link existing code"},
+		)
+		if ds, ok := m.desktopSync(); ok && ds.DesktopSyncState().HasSavedCode {
+			btns = append(btns, pauseItem{"profile:view-local-code", "View local code"})
+		}
+		btns = append(btns, pauseItem{"profile:back", "Back"})
+		return btns
+	case profileViewDesktopResumeConfirm:
+		btns := []pauseItem{
+			{"profile:desktop-toggle-optin-remember", m.rememberToggleLabel(m.profile.rememberSync)},
+		}
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+				btns = append(btns,
+					pauseItem{"profile:desktop-resume-upload", "Sync & upload queue"},
+					pauseItem{"profile:desktop-resume-skip", "Sync without old queue"},
+				)
+			} else {
+				btns = append(btns, pauseItem{"profile:desktop-resume-skip", "Enable online sync"})
+			}
+		}
+		btns = append(btns, pauseItem{"profile:back-sub", "Cancel"})
+		return btns
+	case profileViewDesktopOutboxConfirm:
+		if m.profile.pendingAction == "create" {
+			return []pauseItem{
+				{"profile:desktop-outbox-upload", "Upload queue & create"},
+				{"profile:desktop-outbox-skip", "Create without queue"},
+				{"profile:back-sub", "Cancel"},
+			}
+		}
+		return []pauseItem{
+			{"profile:desktop-outbox-upload", "Upload queue & link"},
+			{"profile:desktop-outbox-skip", "Link without old queue"},
+			{"profile:back-sub", "Cancel"},
 		}
 	case profileViewGuest:
 		return []pauseItem{
@@ -253,6 +380,14 @@ func (m *Model) profileButtons() []pauseItem {
 			{"profile:back", "Back"},
 		}
 	case profileViewCreateForm:
+		if _, ok := m.desktopSync(); ok {
+			return []pauseItem{
+				{"profile:create-submit", "Create"},
+				{"profile:create-skip", "Skip nickname"},
+				{"profile:desktop-toggle-optin-remember", m.rememberToggleLabel(m.profile.rememberSync)},
+				{"profile:back-sub", "Cancel"},
+			}
+		}
 		return []pauseItem{
 			{"profile:create-submit", "Create"},
 			{"profile:create-skip", "Skip nickname"},
@@ -264,6 +399,17 @@ func (m *Model) profileButtons() []pauseItem {
 			{"profile:code-saved", "I've saved it"},
 		}
 	case profileViewEnterCode:
+		if ds, ok := m.desktopSync(); ok {
+			submitLabel := "Link & sync"
+			if ds.DesktopSyncState().SyncEnabled {
+				submitLabel = "Switch & sync"
+			}
+			return []pauseItem{
+				{"profile:enter-submit", submitLabel},
+				{"profile:desktop-toggle-optin-remember", m.rememberToggleLabel(m.profile.rememberSync)},
+				{"profile:back-sub", "Cancel"},
+			}
+		}
 		return []pauseItem{
 			{"profile:enter-submit", "Restore"},
 			{"profile:back-sub", "Back"},
@@ -294,6 +440,13 @@ func (m *Model) profileButtons() []pauseItem {
 		btns := []pauseItem{
 			{"profile:toggle-visibility", visLabel},
 		}
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			btns = append(btns,
+				pauseItem{"profile:desktop-toggle-remember", m.rememberToggleLabel(st.Remembered)},
+				pauseItem{"profile:desktop-disable-sync", "Turn off sync"},
+			)
+		}
 		if snap.CanRevealLocalCode {
 			if m.Profile.LocalSaveCode() != "" {
 				btns = append(btns, pauseItem{"profile:view-local-code", "View Save Code"})
@@ -312,6 +465,21 @@ func (m *Model) profileButtons() []pauseItem {
 			{"profile:back-sub", "Back"},
 		}
 	case profileViewRotateReveal:
+		if m.profile.rotateToken == "rotate-unsaved" {
+			if m.profile.rotateManualConfirm {
+				return []pauseItem{
+					{"profile:copy-code", "Copy to clipboard"},
+					{"profile:rotate-retry-save", "Retry local save"},
+					{"profile:rotate-manual-confirm", "Confirm I saved it"},
+					{"profile:rotate-manual-back", "Back"},
+				}
+			}
+			return []pauseItem{
+				{"profile:copy-code", "Copy to clipboard"},
+				{"profile:rotate-retry-save", "Retry local save"},
+				{"profile:rotate-manual-start", "I saved it manually"},
+			}
+		}
 		if m.profile.rotateToken == "rotated" {
 			return []pauseItem{
 				{"profile:copy-code", "Copy to clipboard"},
@@ -528,13 +696,38 @@ func (m *Model) profileAppendInput(s string) {
 
 func (m *Model) profileHandleEsc() {
 	switch m.profile.view {
-	case profileViewUnavailable, profileViewGuest, profileViewSummary:
+	case profileViewUnavailable, profileViewGuest, profileViewSummary, profileViewDesktopOffline, profileViewDesktopLocal:
 		m.closeProfile(false)
-	case profileViewCreateForm, profileViewEnterCode:
-		m.profile.input = ""
+	case profileViewDesktopResumeConfirm:
 		m.profile.errMsg = ""
 		m.profile.infoMsg = ""
-		if m.profile.view == profileViewEnterCode && m.Profile != nil && m.Profile.Attached() {
+		m.profile.view = profileViewDesktopLocal
+		m.profile.focus = 0
+	case profileViewDesktopOutboxConfirm:
+		m.profile.pendingLinkCode = ""
+		m.profile.pendingLinkNick = ""
+		m.profile.pendingNickname = ""
+		m.profile.pendingAction = ""
+		m.profile.errMsg = ""
+		m.profile.infoMsg = ""
+		if ds, ok := m.desktopSync(); ok && ds.DesktopSyncState().SyncEnabled {
+			m.profile.view = profileViewManage
+		} else {
+			m.profile.view = profileViewDesktopLocal
+		}
+		m.profile.focus = 0
+	case profileViewCreateForm, profileViewEnterCode:
+		m.profile.input = ""
+		m.profile.pendingLinkCode = ""
+		m.profile.errMsg = ""
+		m.profile.infoMsg = ""
+		if ds, ok := m.desktopSync(); ok {
+			if m.profile.view == profileViewEnterCode && ds.DesktopSyncState().SyncEnabled {
+				m.profile.view = profileViewManage
+			} else {
+				m.profile.view = profileViewDesktopLocal
+			}
+		} else if m.profile.view == profileViewEnterCode && m.Profile != nil && m.Profile.Attached() {
 			m.profile.view = profileViewManage
 		} else {
 			m.profile.view = profileViewGuest
@@ -556,9 +749,33 @@ func (m *Model) profileHandleEsc() {
 		m.profile.revealedCode = ""
 		m.profile.errMsg = ""
 		m.profile.infoMsg = ""
-		m.profile.view = profileViewManage
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			switch {
+			case st.OfflineLocked:
+				m.profile.view = profileViewDesktopOffline
+			case !st.SyncEnabled:
+				m.profile.view = profileViewDesktopLocal
+			default:
+				m.profile.view = profileViewManage
+			}
+		} else {
+			m.profile.view = profileViewManage
+		}
 		m.profile.focus = 0
 	case profileViewRotateReveal:
+		if m.profile.rotateToken == "rotate-unsaved" {
+			if m.profile.rotateManualConfirm {
+				m.profile.rotateManualConfirm = false
+				m.profile.focus = 0
+				m.profile.infoMsg = ""
+				return
+			}
+			// Never discard an unsaved server-confirmed replacement Save Code on Esc.
+			m.profile.infoMsg = ""
+			m.profile.errMsg = "Old code invalid. Copy code, retry save, or confirm manual backup."
+			return
+		}
 		if m.profile.rotateToken == "rotated" {
 			m.profileActivate("profile:rotate-confirm")
 		} else {
@@ -598,7 +815,9 @@ func (m *Model) profileHit(id string) bool {
 		m.profile.revealBlocked = false
 		m.profile.focus = 0
 	}
-	if id == "profile:code-saved" || id == "profile:rotate-confirm" {
+	if id == "profile:code-saved" || id == "profile:rotate-confirm" ||
+		id == "profile:rotate-retry-save" || id == "profile:rotate-manual-start" ||
+		id == "profile:rotate-manual-confirm" || id == "profile:rotate-manual-back" {
 		m.profile.revealBlocked = false
 	}
 	m.profileActivate(id)
@@ -620,10 +839,77 @@ func (m *Model) profileActivate(id string) {
 	case "profile:back-sub":
 		m.profileHandleEsc()
 
+	case "profile:desktop-resume-start":
+		if _, ok := m.desktopSync(); !ok {
+			return
+		}
+		m.profile.rememberSync = false
+		m.profile.errMsg = ""
+		m.profile.infoMsg = ""
+		m.profile.view = profileViewDesktopResumeConfirm
+		m.profile.focus = 0
+
+	case "profile:desktop-toggle-optin-remember":
+		m.profile.rememberSync = !m.profile.rememberSync
+		m.profile.errMsg = ""
+		m.profile.infoMsg = ""
+
+	case "profile:desktop-resume-upload":
+		m.profileRunDesktopResume(ctx, true)
+
+	case "profile:desktop-resume-skip":
+		m.profileRunDesktopResume(ctx, false)
+
+	case "profile:desktop-outbox-upload":
+		m.profileFinishDesktopOutboxConfirm(ctx, true)
+
+	case "profile:desktop-outbox-skip":
+		m.profileFinishDesktopOutboxConfirm(ctx, false)
+
+	case "profile:desktop-toggle-remember":
+		ds, ok := m.desktopSync()
+		if !ok {
+			return
+		}
+		want := !ds.DesktopSyncState().Remembered
+		if err := ds.SetRememberSync(want); err != nil {
+			m.profile.errMsg = profileUserError(err)
+			return
+		}
+		m.profile.errMsg = ""
+		if want {
+			m.profile.infoMsg = "Online sync will start after check-in on future launches."
+		} else {
+			m.profile.infoMsg = "Sync applies to this session only; next launch starts locally."
+		}
+
+	case "profile:desktop-disable-sync":
+		ds, ok := m.desktopSync()
+		if !ok {
+			return
+		}
+		err := ds.DisableSync()
+		m.pendingMilestone = nil
+		m.pendingMilestoneErr = nil
+		m.saveStatus = ""
+		m.profile.input = ""
+		m.profile.revealedCode = ""
+		m.profile.pendingLinkCode = ""
+		m.profile.view = profileViewDesktopLocal
+		m.profile.focus = 0
+		if err != nil {
+			m.profile.infoMsg = ""
+			m.profile.errMsg = "Sync paused for this session, but sync setting could not be saved."
+			return
+		}
+		m.profile.errMsg = ""
+		m.profile.infoMsg = "Online sync turned off. Local progress and Save Code kept."
+
 	case "profile:create-start":
 		m.profile.view = profileViewCreateForm
 		m.profile.focus = 0
 		m.profile.input = ""
+		m.profile.rememberSync = false
 		m.profile.errMsg = ""
 		m.profile.infoMsg = ""
 
@@ -658,12 +944,47 @@ func (m *Model) profileActivate(id string) {
 		m.profile.view = profileViewEnterCode
 		m.profile.focus = 0
 		m.profile.input = ""
+		m.profile.pendingLinkCode = ""
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			m.profile.rememberSync = st.SyncEnabled && st.Remembered
+		} else {
+			m.profile.rememberSync = false
+		}
 		m.profile.errMsg = ""
 		m.profile.infoMsg = ""
 
 	case "profile:enter-submit":
 		raw := m.profile.input
 		m.profile.errMsg = ""
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+				snap, err := ds.VerifyExistingCode(ctx, raw)
+				if err != nil {
+					m.profile.errMsg = profileUserError(err)
+					return
+				}
+				m.profile.input = ""
+				m.profile.pendingAction = "link"
+				m.profile.pendingLinkCode = raw
+				m.profile.pendingLinkNick = snap.Nickname
+				m.profile.view = profileViewDesktopOutboxConfirm
+				m.profile.focus = 0
+				return
+			}
+			snap, err := ds.LinkExistingDesktop(ctx, raw, m.profile.rememberSync, false)
+			if err != nil {
+				m.profile.errMsg = profileUserError(err)
+				return
+			}
+			m.profile.input = ""
+			m.MergeProfileSnapshot(snap)
+			m.selectProfileLastTarget(snap)
+			m.profileBanner = restoredBanner(snap.Nickname)
+			m.closeProfile(true)
+			return
+		}
 		ch, err := m.Profile.PrepareRestore(ctx, raw)
 		if err != nil {
 			m.profile.errMsg = profileUserError(err)
@@ -774,18 +1095,121 @@ func (m *Model) profileActivate(id string) {
 		m.profile.focus = 0
 
 	case "profile:rotate-start":
+		var prevRemember bool
+		if ds, ok := m.desktopSync(); ok {
+			prevRemember = ds.DesktopSyncState().Remembered
+		}
 		ch, err := m.Profile.BeginRotateCode(ctx)
 		if err != nil {
+			if ch.NewSaveCode != "" && ch.Token == "rotate-unsaved" {
+				m.profile.rotateToken = ch.Token
+				m.profile.rotateManualConfirm = false
+				m.profile.revealedCode = ch.NewSaveCode
+				m.profile.revealBlocked = true
+				m.profile.revealAt = m.now()
+				m.profile.errMsg = "Local save failed. New code is active; old code is invalid."
+				m.profile.infoMsg = ""
+				m.profile.view = profileViewRotateReveal
+				m.profile.focus = 0
+				return
+			}
+			m.profile.infoMsg = ""
+			if ds, ok := m.desktopSync(); ok {
+				st := ds.DesktopSyncState()
+				if !st.SyncEnabled {
+					// Uncertain server outcome or 401 paused sync for safety so
+					// the player is never shown an active sync state or armed old code.
+					switch {
+					case errors.Is(err, profile.ErrCodeNotRecognized):
+						m.profile.errMsg = "Current Save Code was not recognized. Sync paused."
+					case errors.Is(err, profile.ErrSyncDisabled):
+						m.profile.errMsg = profileUserError(err)
+					default:
+						m.profile.errMsg = "Code replace failed (status uncertain). Sync paused for safety."
+					}
+					m.profile.view = profileViewDesktopLocal
+					m.profile.focus = 0
+					return
+				}
+				if errors.Is(err, profile.ErrLocalStorage) {
+					m.profile.errMsg = "Could not prepare local sync files. Current Save Code unchanged."
+					return
+				}
+				if prevRemember && !st.Remembered {
+					switch {
+					case errors.Is(err, profile.ErrRateLimited):
+						m.profile.errMsg = "Too many attempts. Remember on launch turned off."
+					case errors.Is(err, profile.ErrProfileInUse):
+						m.profile.errMsg = "Profile open elsewhere. Remember on launch turned off."
+					default:
+						m.profile.errMsg = "Replace failed. Remember on launch turned off."
+					}
+					return
+				}
+			} else if errors.Is(err, profile.ErrLocalStorage) {
+				m.profile.errMsg = "Could not prepare local sync files. Current Save Code unchanged."
+				return
+			}
 			m.profile.errMsg = profileUserError(err)
 			return
 		}
 		m.profile.rotateToken = ch.Token
+		m.profile.rotateManualConfirm = false
 		m.profile.revealedCode = ch.NewSaveCode
 		m.profile.revealBlocked = true
 		m.profile.revealAt = m.now()
 		m.profile.errMsg = ""
 		m.profile.infoMsg = ""
 		m.profile.view = profileViewRotateReveal
+		m.profile.focus = 0
+
+	case "profile:rotate-retry-save":
+		ds, ok := m.desktopSync()
+		if !ok || m.profile.rotateToken != "rotate-unsaved" {
+			return
+		}
+		if err := ds.RetrySaveRotatedCode(); err != nil {
+			m.profile.infoMsg = ""
+			m.profile.errMsg = "Still could not save locally. Keep a manual copy before leaving."
+			return
+		}
+		m.profile.rotateToken = "rotated"
+		m.profile.rotateManualConfirm = false
+		m.profile.errMsg = ""
+		m.profile.infoMsg = "Saved locally on this device."
+		m.profile.focus = 1 // focus I've saved it after explicit save success
+
+	case "profile:rotate-manual-start":
+		if m.profile.rotateToken != "rotate-unsaved" {
+			return
+		}
+		m.profile.rotateManualConfirm = true
+		m.profile.errMsg = ""
+		m.profile.infoMsg = "Confirm only after copying or writing down your new code."
+		m.profile.focus = 0 // keep Copy to clipboard focused so stray Enter stays safe
+
+	case "profile:rotate-manual-back":
+		if m.profile.rotateToken != "rotate-unsaved" {
+			return
+		}
+		m.profile.rotateManualConfirm = false
+		m.profile.errMsg = ""
+		m.profile.infoMsg = ""
+		m.profile.focus = 0
+
+	case "profile:rotate-manual-confirm":
+		ds, ok := m.desktopSync()
+		if !ok || m.profile.rotateToken != "rotate-unsaved" || !m.profile.rotateManualConfirm {
+			return
+		}
+		_ = ds.ConfirmManualRotatedCodeBackup()
+		m.profile.rotateToken = ""
+		m.profile.rotateManualConfirm = false
+		m.profile.revealedCode = ""
+		m.profile.revealBlocked = false
+		m.profile.errMsg = ""
+		m.profile.infoMsg = "Manual backup confirmed. Sync paused until you link your new code."
+		m.profile.view = profileViewDesktopLocal
 		m.profile.focus = 0
 
 	case "profile:rotate-confirm":
@@ -831,7 +1255,16 @@ func (m *Model) profileActivate(id string) {
 			return
 		}
 		m.profile.input = ""
-		// Wipe session progress and return to a fresh guest.
+		if _, isDesktop := m.desktopSync(); isDesktop {
+			// On desktop, deleting the online profile keeps local save.json intact.
+			m.pendingMilestone = nil
+			m.pendingMilestoneErr = nil
+			m.saveStatus = ""
+			m.profileBanner = "Online profile deleted. Local progress kept."
+			m.closeProfile(false)
+			return
+		}
+		// On hosted SSH, wipe ephemeral session progress and return to a fresh guest.
 		m.Save = progress.NewData()
 		m.syncCompletedMarkers()
 		m.persistProgress()
@@ -845,8 +1278,118 @@ func (m *Model) profileActivate(id string) {
 	}
 }
 
+func (m *Model) selectProfileLastTarget(snap profile.Snapshot) {
+	if snap.LastCollectionID == "" {
+		return
+	}
+	for _, col := range Collections() {
+		if progressNamespace(col.ID) == snap.LastCollectionID {
+			m.SelectedCollection = col.ID
+			m.Selected = 0
+			if snap.LastCharacterID != "" {
+				if ch, ok := m.characterByID(snap.LastCharacterID); ok && ch.Collection == col.ID {
+					m.Selected = m.rosterPos(ch.ID)
+				}
+			}
+			break
+		}
+	}
+}
+
+func (m *Model) profileRunDesktopResume(ctx context.Context, includeOutbox bool) {
+	ds, ok := m.desktopSync()
+	if !ok {
+		return
+	}
+	m.profile.errMsg = ""
+	snap, err := ds.ResumeDesktop(ctx, m.profile.rememberSync, includeOutbox)
+	if err != nil {
+		m.profile.errMsg = profileUserError(err)
+		return
+	}
+	m.MergeProfileSnapshot(snap)
+	m.profile.errMsg = ""
+	if includeOutbox {
+		m.profile.infoMsg = "Online sync enabled and queued progress uploaded."
+	} else {
+		m.profile.infoMsg = "Online sync enabled."
+	}
+	m.profile.view = profileViewSummary
+	m.profile.focus = 0
+}
+
+func (m *Model) profileFinishDesktopOutboxConfirm(ctx context.Context, includeOutbox bool) {
+	ds, ok := m.desktopSync()
+	if !ok {
+		return
+	}
+	m.profile.errMsg = ""
+	switch m.profile.pendingAction {
+	case "create":
+		res, err := ds.CreateDesktop(ctx, m.profile.pendingNickname, m.profile.rememberSync, includeOutbox)
+		if err != nil {
+			m.profile.errMsg = profileUserError(err)
+			return
+		}
+		m.profile.pendingAction = ""
+		m.profile.pendingNickname = ""
+		m.MergeProfileSnapshot(res.Snapshot)
+		m.profile.revealedCode = res.SaveCode
+		m.profile.revealBlocked = true
+		m.profile.revealAt = m.now()
+		m.profile.infoMsg = ""
+		m.profile.view = profileViewCodeReveal
+		m.profile.focus = 0
+	case "link":
+		raw := m.profile.pendingLinkCode
+		snap, err := ds.LinkExistingDesktop(ctx, raw, m.profile.rememberSync, includeOutbox)
+		if err != nil {
+			m.profile.errMsg = profileUserError(err)
+			return
+		}
+		m.profile.pendingLinkCode = ""
+		m.profile.pendingLinkNick = ""
+		m.profile.pendingAction = ""
+		m.MergeProfileSnapshot(snap)
+		m.selectProfileLastTarget(snap)
+		m.profileBanner = restoredBanner(snap.Nickname)
+		m.closeProfile(true)
+	}
+}
+
 func (m *Model) profileRunCreate(ctx context.Context, rawNick string) {
 	m.profile.errMsg = ""
+	if ds, ok := m.desktopSync(); ok {
+		nick, err := profile.NormalizeNickname(rawNick)
+		if err != nil {
+			m.profile.errMsg = profileUserError(err)
+			return
+		}
+		st := ds.DesktopSyncState()
+		if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+			m.profile.input = ""
+			m.profile.pendingAction = "create"
+			m.profile.pendingNickname = nick
+			m.profile.view = profileViewDesktopOutboxConfirm
+			m.profile.focus = 0
+			return
+		}
+		res, err := ds.CreateDesktop(ctx, nick, m.profile.rememberSync, false)
+		if err != nil {
+			m.profile.errMsg = profileUserError(err)
+			return
+		}
+		m.profile.input = ""
+		// Preserve all existing local save.json progress monotonically.
+		m.MergeProfileSnapshot(res.Snapshot)
+		m.profile.revealedCode = res.SaveCode
+		m.profile.revealBlocked = true
+		m.profile.revealAt = m.now()
+		m.profile.infoMsg = ""
+		m.profile.view = profileViewCodeReveal
+		m.profile.focus = 0
+		return
+	}
 	res, err := m.Profile.Create(ctx, rawNick)
 	if err != nil {
 		m.profile.errMsg = profileUserError(err)
@@ -886,8 +1429,14 @@ func profileUserError(err error) string {
 		return "Too many attempts. Wait a moment and try again."
 	case errors.Is(err, profile.ErrSchemaUnsupported):
 		return "Profile storage version is not supported."
+	case errors.Is(err, profile.ErrOfflineMode):
+		return "Offline mode is active (--offline / MR_OFFLINE)."
+	case errors.Is(err, profile.ErrSyncDisabled):
+		return "Online sync is turned off."
+	case errors.Is(err, profile.ErrLocalStorage):
+		return "Could not save local sync files. Previous settings and data kept."
 	case errors.Is(err, profile.ErrStorageUnavailable):
-		return "Profile storage unavailable. Try again shortly."
+		return "Could not reach sync server. Still playing locally."
 	default:
 		return "Could not complete request. Try again."
 	}
@@ -948,6 +1497,89 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 			{text: "Progress lasts until you disconnect.", color: t.Muted, center: true},
 		}
 
+	case profileViewDesktopOffline:
+		title = "PROFILE   /   OFFLINE MODE"
+		lines = []profileLine{
+			{text: "Online sync is disabled by --offline or MR_OFFLINE.", color: t.Accent, bold: true, center: true},
+			{text: "Progress, gallery and scores stay saved locally on this device.", color: t.Text, center: true},
+		}
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			if st.HasSavedCode {
+				lines = append(lines, profileLine{text: "Your local Save Code remains stored and untouched.", color: t.Muted, center: true})
+			}
+			if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+				lines = append(lines, profileLine{text: fmt.Sprintf("Previous queue untouched: %d win(s) %s %d image(s).", st.PendingOutboxRuns, sep, st.PendingOutboxImgs), color: t.Muted, center: true})
+			}
+		}
+
+	case profileViewDesktopLocal:
+		title = "PROFILE   /   LOCAL MODE"
+		host := "play.0xnorin.app"
+		var st profile.DesktopSyncState
+		if ds, ok := m.desktopSync(); ok {
+			st = ds.DesktopSyncState()
+			host = displayServerHost(st.ServerURL)
+		}
+		lines = []profileLine{
+			{text: "Playing locally — no network calls or account required.", color: t.Text, bold: true, center: true},
+			{text: fmt.Sprintf("Optional Save Code sync uses %s for gallery IDs (2-5),", host), color: t.Muted, center: true},
+			{text: "completed run results, timestamps, optional nickname and visibility.", color: t.Muted, center: true},
+			{text: "New profiles stay Private. Local-only history is never uploaded.", color: t.Muted, center: true},
+		}
+		if st.ConfigCorrupt {
+			lines = append(lines, profileLine{text: "Unreadable sync setting detected — safely defaulted to Local mode.", color: t.Bad, center: true})
+		}
+		if st.HasSavedCode {
+			lines = append(lines, profileLine{text: "A saved Save Code exists on this device (sync is currently off).", color: t.Accent, center: true})
+		}
+		if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+			lines = append(lines, profileLine{text: fmt.Sprintf("Pending old queue on disk: %d win(s) %s %d image(s) (not uploaded).", st.PendingOutboxRuns, sep, st.PendingOutboxImgs), color: t.Muted, center: true})
+		}
+
+	case profileViewDesktopResumeConfirm:
+		title = "ENABLE ONLINE SYNC"
+		host := "play.0xnorin.app"
+		var st profile.DesktopSyncState
+		if ds, ok := m.desktopSync(); ok {
+			st = ds.DesktopSyncState()
+			host = displayServerHost(st.ServerURL)
+		}
+		lines = []profileLine{
+			{text: fmt.Sprintf("Connect to %s with your saved Save Code (no account).", host), color: t.Text, bold: true, center: true},
+			{text: "Syncs future gallery IDs (2-5), run results and timestamps.", color: t.Muted, center: true},
+			{text: "Existing visibility is preserved. Local-only history stays local.", color: t.Muted, center: true},
+			{text: fmt.Sprintf("Profiles expire after %d days of inactivity. Cancel stays offline.", m.Profile.RetentionDays()), color: t.Muted, center: true},
+		}
+		if st.PendingOutboxRuns > 0 || st.PendingOutboxImgs > 0 {
+			lines = append(lines,
+				profileLine{},
+				profileLine{text: fmt.Sprintf("Upload previous queue (%d win(s) %s %d image(s))?", st.PendingOutboxRuns, sep, st.PendingOutboxImgs), color: t.Accent, bold: true, center: true},
+			)
+		}
+
+	case profileViewDesktopOutboxConfirm:
+		title = "UPLOAD PREVIOUS QUEUE?"
+		var st profile.DesktopSyncState
+		if ds, ok := m.desktopSync(); ok {
+			st = ds.DesktopSyncState()
+		}
+		target := "your new profile"
+		if m.profile.pendingAction == "link" {
+			target = "this profile"
+			if nick := profile.SanitizeNicknameForRender(m.profile.pendingLinkNick); nick != "" {
+				target = nick
+			}
+		}
+		lines = []profileLine{
+			{text: fmt.Sprintf("Found %d win(s) %s %d image(s) in an earlier sync queue.", st.PendingOutboxRuns, sep, st.PendingOutboxImgs), color: t.Text, bold: true, center: true},
+			{text: fmt.Sprintf("Upload queued progress to %s, or skip and keep it local?", target), color: t.Muted, center: true},
+			{text: "Skipping preserves the old queue on disk and never uploads it.", color: t.Muted, center: true},
+		}
+		if st.HasSavedCode && (m.profile.pendingAction == "create" || m.profile.pendingAction == "link") {
+			lines = append(lines, profileLine{text: "Warning: confirming replaces the local Save Code on this device.", color: t.Accent, bold: true, center: true})
+		}
+
 	case profileViewGuest:
 		title = "PROFILE   /   GUEST"
 		lines = []profileLine{
@@ -972,9 +1604,21 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 		title = "CREATE SAVE CODE"
 		inputLabel = "Nickname (optional, up to 8 characters)"
 		inputDisplay = m.profile.input
-		lines = []profileLine{
-			{text: fmt.Sprintf("Keep your save active by returning within %d days.", m.Profile.RetentionDays()), color: t.Muted, center: true},
-			{text: "Your private code will be shown once after creation.", color: t.Muted, center: true},
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			lines = []profileLine{
+				{text: fmt.Sprintf("Connects to %s to create a private Save Code (no account).", displayServerHost(st.ServerURL)), color: t.Text, center: true},
+				{text: "Syncs future gallery IDs (2-5), run results & timestamps. Starts Private.", color: t.Muted, center: true},
+				{text: fmt.Sprintf("Local-only history stays local. Expires after %d days of inactivity.", m.Profile.RetentionDays()), color: t.Muted, center: true},
+			}
+			if st.HasSavedCode {
+				lines = append(lines, profileLine{text: "Warning: replaces the saved Save Code on this device (back it up first).", color: t.Accent, bold: true, center: true})
+			}
+		} else {
+			lines = []profileLine{
+				{text: fmt.Sprintf("Keep your save active by returning within %d days.", m.Profile.RetentionDays()), color: t.Muted, center: true},
+				{text: "Your private code will be shown once after creation.", color: t.Muted, center: true},
+			}
 		}
 
 	case profileViewCodeReveal:
@@ -990,8 +1634,21 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 		title = "ENTER SAVE CODE"
 		inputLabel = fmt.Sprintf("Save Code (%d/28) — paste or type", len(m.profile.input))
 		inputDisplay = maskSaveCode(m.profile.input)
-		lines = []profileLine{
-			{text: "Input is masked. Press Enter to restore or Esc to go back.", color: t.Muted, center: true},
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			title = "LINK EXISTING SAVE CODE"
+			lines = []profileLine{
+				{text: fmt.Sprintf("Connects to %s with your existing Save Code (no account).", displayServerHost(st.ServerURL)), color: t.Text, center: true},
+				{text: "Merges cloud progress into this device; visibility stays unchanged.", color: t.Muted, center: true},
+				{text: "Local-only history is not uploaded. Input is masked.", color: t.Muted, center: true},
+			}
+			if st.HasSavedCode {
+				lines = append(lines, profileLine{text: "Warning: replaces the saved Save Code on this device (back it up first).", color: t.Accent, bold: true, center: true})
+			}
+		} else {
+			lines = []profileLine{
+				{text: "Input is masked. Press Enter to restore or Esc to go back.", color: t.Muted, center: true},
+			}
 		}
 
 	case profileViewMergeConfirm:
@@ -1029,6 +1686,14 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 		}
 		galRow := fmt.Sprintf("%-24s %d/%-13d", "Gallery", sum.GalleryEarned, sum.GalleryTotal)
 		lines = append(lines, profileLine{text: galRow, color: t.Muted, center: true})
+		if ds, ok := m.desktopSync(); ok {
+			st := ds.DesktopSyncState()
+			syncLine := "Online sync: Active (this session only)"
+			if st.Remembered {
+				syncLine = "Online sync: Active (remembered on launch)"
+			}
+			lines = append(lines, profileLine{}, profileLine{text: syncLine, color: t.Accent, center: true})
+		}
 
 	case profileViewNickname:
 		title = "NICKNAME"
@@ -1049,22 +1714,39 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 			{text: visNote, color: t.Text, center: true},
 			{text: fmt.Sprintf("Profiles expire after %d days of inactivity.", m.Profile.RetentionDays()), color: t.Muted, center: true},
 		}
-		if !snap.CanRevealLocalCode {
+		if _, ok := m.desktopSync(); ok {
+			lines = append(lines, profileLine{text: "Turn off sync pauses cloud sync without deleting any data.", color: t.Muted, center: true})
+		} else if !snap.CanRevealLocalCode {
 			lines = append(lines, profileLine{text: "Disconnecting signs out automatically.", color: t.Muted, center: true})
 		}
 
 	case profileViewLocalCode:
 		title = "YOUR SAVE CODE"
+		note := "Stored locally on this device for optional online sync."
+		if ds, ok := m.desktopSync(); ok && !ds.DesktopSyncState().SyncEnabled {
+			note = "Stored locally on this device (online sync is currently off)."
+		}
 		lines = []profileLine{
 			{text: m.profile.revealedCode, color: t.Accent, bold: true, center: true},
 			{},
-			{text: "Saved locally on this device for automatic sync.", color: t.Text, center: true},
+			{text: note, color: t.Text, center: true},
 			{text: "Keep it private. Enter it on SSH or a new PC to restore.", color: t.Muted, center: true},
 		}
 
 	case profileViewRotateReveal:
 		title = "NEW SAVE CODE"
-		if m.profile.rotateToken == "rotated" {
+		if m.profile.rotateToken == "rotate-unsaved" {
+			title = "SAVE YOUR NEW CODE NOW"
+			lines = []profileLine{
+				{text: m.profile.revealedCode, color: t.Accent, bold: true, center: true},
+				{},
+				{text: "This new code is active on the server; your old code is invalid.", color: t.Bad, bold: true, center: true},
+				{text: "Copy or write it down before leaving, or retry saving locally.", color: t.Text, center: true},
+			}
+			if m.profile.rotateManualConfirm {
+				lines = append(lines, profileLine{text: "Confirm only after saving a copy — it cannot be recovered later.", color: t.Accent, center: true})
+			}
+		} else if m.profile.rotateToken == "rotated" {
 			lines = []profileLine{
 				{text: m.profile.revealedCode, color: t.Accent, bold: true, center: true},
 				{},
@@ -1084,9 +1766,17 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 		title = "DELETE PROFILE"
 		inputLabel = fmt.Sprintf("Re-enter current Save Code (%d/28)", len(m.profile.input))
 		inputDisplay = maskSaveCode(m.profile.input)
-		lines = []profileLine{
-			{text: "Permanently deletes this profile, gallery and scores.", color: t.Bad, bold: true, center: true},
-			{text: "This cannot be undone.", color: t.Muted, center: true},
+		if _, ok := m.desktopSync(); ok {
+			title = "DELETE ONLINE PROFILE"
+			lines = []profileLine{
+				{text: "Permanently deletes your online profile, cloud gallery and scores.", color: t.Bad, bold: true, center: true},
+				{text: "Your local save.json stays on this device. This cannot be undone.", color: t.Muted, center: true},
+			}
+		} else {
+			lines = []profileLine{
+				{text: "Permanently deletes this profile, gallery and scores.", color: t.Bad, bold: true, center: true},
+				{text: "This cannot be undone.", color: t.Muted, center: true},
+			}
 		}
 	}
 

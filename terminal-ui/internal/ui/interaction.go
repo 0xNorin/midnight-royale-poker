@@ -43,7 +43,7 @@ func (m *Model) hoverEnabled() bool {
 		return false
 	}
 	switch m.Screen {
-	case "select", "game", "collection":
+	case adultContentScreen, "select", "game", "collection":
 		return true
 	}
 	return false
@@ -67,6 +67,8 @@ func (m *Model) hoverableHit(id string) bool {
 		return id == "quit-yes" || id == "quit-no"
 	case m.Modal == "quittomenu":
 		return id == "quittomenu-yes" || id == "quittomenu-no"
+	case m.Screen == adultContentScreen:
+		return id == "adult-content-primary" || id == "adult-content-exit"
 	case m.Screen == "game":
 		return isGameplayHoverID(id)
 	case m.Screen == "collection":
@@ -181,6 +183,9 @@ func (m *Model) feedbackState() feedbackState {
 		selected:     [12]int{m.Selected, m.SelectFocus, m.OpeningFocus, m.GalleryCursor, m.GalleryFocus, m.Setting, m.ModalFocus, m.AdultContentFocus, m.SelectedCard, m.Action, m.ScrollStep, m.hs.focus},
 		flags:        [8]bool{m.GalleryDetail, m.Config.ReducedMotion, m.Config.ASCII, m.SoundEffects, m.DrawerOpen, m.QuitRequested, m.CollectionHighScoresFocus, m.CollectionProfileFocus},
 		held:         m.Held,
+	}
+	if m.Screen == adultContentScreen {
+		s.selected[7] = int(m.checkInChoice)*2 + m.AdultContentFocus
 	}
 	s.dealReveal = m.dealReveal
 	if m.Showdown != nil {
