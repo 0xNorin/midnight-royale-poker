@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"midnight-royale/internal/fxscene"
 	"midnight-royale/internal/sfx"
 )
 
@@ -36,7 +37,8 @@ func (m *Model) settingsItems() []settingItem {
 		{id: "reduced-motion", label: fmt.Sprintf("Reduced motion: %t", m.Config.ReducedMotion), description: "Immediate drawer reveal when on. No idle animations."},
 		{id: "scroll-step", label: fmt.Sprintf("Mouse wheel: %d rows per step", m.ScrollStep), description: "Keyboard arrows always move one row; portrait dimensions stay fixed."},
 		{id: "ascii", label: fmt.Sprintf("ASCII UI fallback: %t", m.Config.ASCII), description: "Uses letters for suits and simpler UI marks. Artwork stays Unicode."},
-		{id: "sound", label: fmt.Sprintf("Sound effects: %t", m.SoundEffects), description: "Card and chip sounds during play."},
+		{id: "sound", label: fmt.Sprintf("Sound effects: %t", m.SoundEffects), description: "Card, chip, ambience loops, and portrait giggles during play."},
+		{id: "fx-profile", label: fmt.Sprintf("Living scene FX: %s", m.EffectiveFXProfile().String()), description: "Ambient water, fire, lamp & snow cadence (OFF = 0 B/s over SSH)."},
 	}
 	if _, info, ok := m.sshAudioSession(); ok {
 		state := "Waiting for pairing"
@@ -61,11 +63,21 @@ func (m *Model) activateSetting(id string) {
 		m.Config.ReducedMotion = !m.Config.ReducedMotion
 		if m.Config.ReducedMotion {
 			m.resetPortraitToStatic()
+			m.stopLivingFXTimer()
 			if m.DrawerOpen {
 				m.Reveal = m.geometry().DrawerH
 			} else {
 				m.Reveal = 0
 			}
+		} else if m.livingFX.profile == fxscene.ProfileReduced {
+			m.livingFX.profile = fxscene.ProfileNormal
+			m.livingFX.userProfile = fxscene.ProfileNormal
+		}
+	case "fx-profile":
+		next := m.EffectiveFXProfile().Next()
+		m.SetFXProfile(next)
+		if next != fxscene.ProfileReduced {
+			m.Config.ReducedMotion = false
 		}
 	case "scroll-step":
 		m.ScrollStep = m.ScrollStep%5 + 1
@@ -76,6 +88,7 @@ func (m *Model) activateSetting(id string) {
 		if m.Audio != nil {
 			m.Audio.SetEnabled(m.SoundEffects)
 		}
+		m.syncSceneAmbience()
 	case "ssh-copy-browser":
 		if _, info, ok := m.sshAudioSession(); ok {
 			m.pendingClipboard = strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
@@ -85,14 +98,37 @@ func (m *Model) activateSetting(id string) {
 }
 
 func (m *Model) settings(c *Canvas, t Theme) {
-	c.putStyled(8, 5, "Display, interaction, and sound.", t.Muted, t.BG, false)
 	items := m.settingsItems()
+	w := min(88, m.W-6)
+	h := min(m.H-5, 6+len(items)*3+3)
+	x := (m.W - w) / 2
+	y := max(3, (m.H-h)/2)
+	c.box(x, y, w, h, t)
+	pt := t
+	pt.BG = t.Panel
+	c.putStyled(x+3, y+2, "SETTINGS · DISPLAY, LIVING FX & AUDIO", t.Accent, t.Panel, true)
+	c.putStyled(x+3, y+3, "Display, interaction, and sound.", t.Muted, t.Panel, false)
 	for i, item := range items {
-		y := 7 + i*3
-		c.button(8, y, item.label, fmt.Sprintf("setting:%d", i), m.Setting == i, t)
-		c.putStyled(9, y+1, item.description, t.Muted, t.BG, false)
+		ry := y + 5 + i*3
+		if ry+1 >= y+h-2 {
+			break
+		}
+		c.button(x+3, ry, item.label, fmt.Sprintf("setting:%d", i), m.Setting == i, pt)
+		switch item.id {
+		case "reduced-motion":
+			c.drawAmigaTogglePill(x+w-9, ry, m.Config.ReducedMotion, pt)
+		case "ascii":
+			c.drawAmigaTogglePill(x+w-9, ry, m.Config.ASCII, pt)
+		case "sound":
+			c.drawAmigaTogglePill(x+w-9, ry, m.SoundEffects, pt)
+		case "fx-profile":
+			prof := m.EffectiveFXProfile()
+			tag := prof.String()
+			c.drawAmigaBadgePill(x+w-4-(len(tag)+2), ry, tag, prof != fxscene.ProfileReduced, pt)
+		}
+		c.putStyled(x+4, ry+1, item.description, t.Muted, t.Panel, false)
 	}
-	c.button(8, 7+len(items)*3+1, "Back", "back", m.settingsBackFocused(), t)
+	c.button(x+3, y+h-3, "Back", "back", m.settingsBackFocused(), pt)
 }
 
 func (m *Model) modal(c *Canvas, t Theme) {

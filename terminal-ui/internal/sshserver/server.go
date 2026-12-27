@@ -25,6 +25,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/time/rate"
 
+	"midnight-royale/internal/directterm"
 	"midnight-royale/internal/profile"
 	"midnight-royale/internal/ui"
 )
@@ -143,10 +144,16 @@ func Start(cfg Config, assets *ui.Assets, logf func(string, ...any)) (*Server, e
 		serveErr: make(chan error, 1),
 	}
 
+	var uiMiddleware wish.Middleware
+	if cfg.Renderer == "legacy" {
+		uiMiddleware = bubbletea.MiddlewareWithProgramHandler(s.programHandler())
+	} else {
+		uiMiddleware = s.directMiddleware()
+	}
+
 	middlewares := []wish.Middleware{
-		// Innermost: interactive Bubble Tea session with explicit TrueColor
-		// profile and size clamping applied AFTER Wish's MakeOptions.
-		bubbletea.MiddlewareWithProgramHandler(s.programHandler()),
+		// Innermost: interactive Direct Opt-Go ANSI session (or legacy Bubble Tea fallback).
+		uiMiddleware,
 		// Guard against non-PTY sessions, command execution, and over-capacity
 		// BEFORE allocating any game model or frame buffer.
 		s.guardMiddleware(),
@@ -179,13 +186,26 @@ func Start(cfg Config, assets *ui.Assets, logf func(string, ...any)) (*Server, e
 
 	s.sshSrv = sshSrv
 	go func() {
-		err := sshSrv.Serve(ln)
+		err := sshSrv.Serve(&noDelayListener{Listener: ln})
 		if errors.Is(err, ssh.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 			err = nil
 		}
 		s.serveErr <- err
 	}()
 	return s, nil
+}
+
+type noDelayListener struct{ net.Listener }
+
+func (l *noDelayListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+	return c, nil
 }
 
 // Addr returns the actual bound TCP address (useful when listening on :0).
@@ -254,6 +274,108 @@ func (s *Server) guardMiddleware() wish.Middleware {
 				s.active.Add(-1)
 				s.limiter.release()
 			}()
+			next(sess)
+		}
+	}
+}
+
+// directMiddleware runs each SSH session with Midnight Royale's zero-alloc
+// Direct Opt-Go ANSI renderer + ultraviolet.EventDecoder (1 Write()/frame,
+// hardware DECSTBM scroll, and adaptive SSH backpressure).
+func (s *Server) directMiddleware() wish.Middleware {
+	return func(next ssh.Handler) ssh.Handler {
+		return func(sess ssh.Session) {
+			var audioSess AudioSession
+			if s.cfg.AudioProvider != nil {
+				audioSess = s.cfg.AudioProvider.NewSession()
+			}
+			var profileSess profile.Session
+			if s.cfg.ProfileProvider != nil {
+				profileSess = s.cfg.ProfileProvider.NewSession(remoteIPFromSession(sess))
+			}
+			menu := NewMenuModel(s.assets, SessionOptions{
+				ASCII:                     s.cfg.ASCII,
+				ReducedMotion:             s.cfg.ReducedMotion,
+				DeterministicSeed:         s.cfg.DeterministicSeed,
+				AllowSeededProfileForTest: s.cfg.AllowSeededProfileForTest,
+				Audio:                     audioSess,
+				Profile:                   profileSess,
+				HighScores:                s.cfg.HighScores,
+			}, s.cfg.Direct, s.cfg.MaxWidth, s.cfg.MaxHeight)
+
+			defer func() {
+				if profileSess != nil {
+					_ = profileSess.Close()
+				}
+				menu.Close()
+			}()
+
+			pty, sshWinCh, ok := sess.Pty()
+			w, h := 104, 40
+			if ok {
+				w, h = menu.clampSize(pty.Window.Width, pty.Window.Height)
+			}
+
+			winCh := make(chan tea.WindowSizeMsg, 8)
+			go func() {
+				defer close(winCh)
+				for {
+					select {
+					case <-sess.Context().Done():
+						return
+					case win, open := <-sshWinCh:
+						if !open {
+							return
+						}
+						cw, ch := menu.clampSize(win.Width, win.Height)
+						msg := tea.WindowSizeMsg{Width: cw, Height: ch}
+						for {
+							select {
+							case winCh <- msg:
+								goto sentResize
+							case <-sess.Context().Done():
+								return
+							default:
+								select {
+								case <-winCh:
+								default:
+								}
+							}
+						}
+					sentResize:
+					}
+				}
+			}()
+
+			prog := directterm.NewProgram(
+				menu,
+				directterm.WithInput(sess),
+				directterm.WithOutput(sess),
+				directterm.WithContext(sess.Context()),
+				directterm.WithWindowSize(w, h),
+				directterm.WithWindowSizeCh(winCh),
+				directterm.WithIgnoreInputEOF(),
+				directterm.WithColorProfile(s.profile),
+				directterm.WithFilter(filterSessionMsg(s.cfg.MaxWidth, s.cfg.MaxHeight)),
+				directterm.WithBackpressure(func(ev directterm.BackpressureEvent) {
+					if ev.Stall || ev.P95Us > 50_000 {
+						// Safe: WithBackpressure runs on directterm.Program's single UI goroutine.
+						menu.game.StepDownFXProfile()
+					}
+				}),
+			)
+			if audioSess != nil {
+				audioSess.SetOnPaired(func() {
+					go func() {
+						select {
+						case <-sess.Context().Done():
+						default:
+							prog.Send(audioPairedMsg{})
+						}
+					}()
+				})
+			}
+			_, _ = prog.Run()
 			next(sess)
 		}
 	}

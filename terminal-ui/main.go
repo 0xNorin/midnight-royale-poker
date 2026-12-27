@@ -125,7 +125,13 @@ func run() error {
 	closed := flag.Bool("drawer-closed", false, "start gameplay with drawer closed for visual comparison")
 	buildInfo := flag.Bool("build-info", false, "print build identity as JSON and exit")
 	colors := flag.String("colors", "truecolor", "terminal palette: truecolor, 256, 16")
+	renderer := flag.String("renderer", "direct", "terminal renderer: direct (Opt-Go ANSI) or legacy (Bubble Tea)")
 	flag.Parse()
+	switch *renderer {
+	case "direct", "legacy":
+	default:
+		return fmt.Errorf("unknown renderer %q (want direct, legacy)", *renderer)
+	}
 	termProfile := colorprofile.TrueColor
 	switch *colors {
 	case "truecolor":
@@ -200,7 +206,7 @@ func run() error {
 		return writeDump(*dump, a, c, *width, *height, *scroll, *closed)
 	}
 	var remoteProf *remote.Session
-	var progPtr atomic.Pointer[tea.Program]
+	var sendFn atomic.Value
 	var exiting atomic.Bool
 	offlineMode := *offline || os.Getenv("MR_OFFLINE") != ""
 	srvURL := strings.TrimSpace(*profileURL)
@@ -223,8 +229,8 @@ func run() error {
 			OfflineLocked: offlineMode,
 			OnSync: func(epoch uint64, snap profile.Snapshot) {
 				if !exiting.Load() {
-					if p := progPtr.Load(); p != nil {
-						p.Send(ui.ProfileSyncedMsg{Epoch: epoch, Snapshot: snap})
+					if fn, ok := sendFn.Load().(func(tea.Msg)); ok && fn != nil {
+						fn(ui.ProfileSyncedMsg{Epoch: epoch, Snapshot: snap})
 					}
 				}
 			},
@@ -269,10 +275,15 @@ func run() error {
 	if diag.DebugEnabled() {
 		ui.Logf = diag.Debugf
 	}
-	diag.Printf("ui: starting")
-	prog := tea.NewProgram(m, tea.WithColorProfile(termProfile), tea.WithFilter(ui.FilterUnchangedHover))
-	progPtr.Store(prog)
-	_, e = prog.Run()
+	diag.Printf("ui: starting (renderer=%s)", *renderer)
+	onReady := func(send func(tea.Msg)) { sendFn.Store(send) }
+	if *renderer == "legacy" {
+		prog := tea.NewProgram(m, tea.WithColorProfile(termProfile), tea.WithFilter(ui.FilterUnchangedHover))
+		onReady(prog.Send)
+		_, e = prog.Run()
+	} else {
+		e = runDesktopDirect(m, termProfile, onReady)
+	}
 	exiting.Store(true)
 	eng.StopAll()
 	if remoteProf != nil {

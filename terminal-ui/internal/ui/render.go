@@ -39,6 +39,7 @@ func (m *Model) View() tea.View {
 func (m *Model) render() *Canvas {
 	t := m.theme()
 	c := newCanvas(m.W, m.H, t.BG)
+	c.ASCII = m.Config.ASCII
 	defer func() { m.cacheHoverHits(c) }()
 	if m.hoverEnabled() {
 		c.HoverID = m.HoverID
@@ -114,10 +115,14 @@ func (m *Model) opening(c *Canvas, t Theme) {
 
 func (m *Model) header(c *Canvas, t Theme) {
 	c.putStyled(0, 0, " MIDNIGHT ROYALE", t.Accent, t.Panel, true)
-	if m.Screen == "game" && m.Phase != "victory" {
+	if m.Screen == "game" {
 		label := "Menu"
+		id := "menu"
+		if m.Phase == "victory" {
+			id = "victory-menu"
+		}
 		x := (m.W - (len(label) + 2)) / 2
-		c.button(x, 0, label, "menu", m.HeaderMenuFocus, t)
+		c.button(x, 0, label, id, m.HeaderMenuFocus, t)
 	} else if m.profileAvailableOnScreen() {
 		m.renderHeaderProfileButton(c, t)
 	}
@@ -134,7 +139,7 @@ func (m *Model) header(c *Canvas, t Theme) {
 }
 func (m *Model) footer(c *Canvas, t Theme) {
 	y := m.H - 1
-	// Right-aligned controls: Space toggle during play, plus the shared F1 Help.
+	// Right-aligned controls: Space toggle during play, Victory menu on Stage 05, plus shared F1 Help.
 	if m.Screen == "game" && m.Phase != "victory" {
 		space := "Space: Show cards"
 		if m.DrawerOpen {
@@ -146,6 +151,14 @@ func (m *Model) footer(c *Canvas, t Theme) {
 		x -= 2
 		x -= len(space) + 2
 		c.button(x, y, space, "drawer", false, t)
+	} else if m.Screen == "game" && m.Phase == "victory" {
+		vLabel := "Esc/Space: Menu"
+		x := m.W - 2
+		x -= len(" F1: Help ")
+		c.button(x, y, "F1: Help", "help", false, t)
+		x -= 2
+		x -= len(vLabel) + 2
+		c.button(x, y, vLabel, "victory-menu", false, t)
 	} else {
 		m.helpControl(c, t, false)
 	}
@@ -301,6 +314,7 @@ func (m *Model) paintPortrait(c *Canvas, t Theme, a *art.Art, scroll int, g Geom
 	if m.Screen == "game" {
 		m.applyActivePortraitPatches(c, g, scroll)
 	}
+	m.applyActiveLivingFX(c, a, g, scroll)
 	if dec.Kind == sfw.DecisionRenderMasked {
 		sfw.ApplyRects(c.Cells, c.W, c.H, g.ArtX, g.ArtY, g.ArtH, scroll, dec.Rects)
 	}
@@ -373,8 +387,13 @@ func (m *Model) drawer(c *Canvas, t Theme) {
 		m.showdownDrawer(c, t)
 		return
 	}
+	if !m.Config.ASCII {
+		m.renderAmigaDrawer(c, t)
+		return
+	}
 	g := m.geometry()
 	d := newCanvas(m.W-2, g.DrawerH, t.Panel)
+	d.ASCII = m.Config.ASCII
 	defer d.release()
 	d.HoverID = m.HoverID
 	pt := t
@@ -1087,7 +1106,7 @@ func (m *Model) helpLines() []string {
 		out = append(out, "§Before you play", "", "Difficulty is fixed per character.", "Enter — start the game", "Esc — back to characters", "")
 	case "game":
 		if m.Phase == "victory" {
-			out = append(out, "§Victory", "", "Esc — inspect image 5", "Enter — Close window (default) · Tab to Play again / Character selection", "Space — reopen victory actions", "")
+			out = append(out, "§Victory", "", "Esc / Space / Enter — open victory menu (Play again / Character selection)", "Esc (in menu) — return to image 5", "")
 		} else {
 			out = append(out, "§At the table", "", "← → — select cards or actions", "Enter — confirm", "1–5 — toggle a card to discard", "Space — show / hide your cards", "= / - — bet amount · A — all-in", "Tab — switch focus · P — pause", "")
 		}

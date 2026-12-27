@@ -36,13 +36,16 @@ const (
 // paired local receiver. No game state, cards, or executable payloads ever
 // cross this boundary.
 type Event struct {
-	Seq          uint64 `json:"seq"`
-	Type         string `json:"type"` // play, stop, music_play, music_fade, music_stop, mute, sync, revoke
-	ID           string `json:"id,omitempty"`
-	FadeMS       int64  `json:"fade_ms,omitempty"`
-	Enabled      bool   `json:"enabled"`
-	MusicActive  bool   `json:"music_active"`
-	ServerUnixMS int64  `json:"server_unix_ms"`
+	Seq            uint64  `json:"seq"`
+	Type           string  `json:"type"` // play, stop, music_play, music_fade, music_stop, ambience_play, ambience_stop, mute, sync, revoke
+	ID             string  `json:"id,omitempty"`
+	FadeMS         int64   `json:"fade_ms,omitempty"`
+	GainDB         float64 `json:"gain_db,omitempty"`
+	Enabled        bool    `json:"enabled"`
+	MusicActive    bool    `json:"music_active"`
+	AmbienceID     string  `json:"ambience_id,omitempty"`
+	AmbienceGainDB float64 `json:"ambience_gain_db,omitempty"`
+	ServerUnixMS   int64   `json:"server_unix_ms"`
 }
 
 // BridgeOptions configures optional public-facing metadata on the audio bridge.
@@ -99,8 +102,8 @@ func StartBridgeWithOptions(listenAddr, packDir string, opts BridgeOptions) (*Br
 	if err != nil {
 		return nil, fmt.Errorf("sshaudio listen %s: %w", listenAddr, err)
 	}
-	byFile := make(map[string]TrackEntry, len(manifest.SFX)+len(manifest.Music))
-	for _, tr := range append(append([]TrackEntry(nil), manifest.SFX...), manifest.Music...) {
+	byFile := make(map[string]TrackEntry, len(manifest.SFX)+len(manifest.Music)+len(manifest.Ambience))
+	for _, tr := range append(append(append([]TrackEntry(nil), manifest.SFX...), manifest.Music...), manifest.Ambience...) {
 		byFile[tr.Filename] = tr
 	}
 	// Keep explicit IPv4 loopback (http://127.0.0.1:<port>/) rather than
@@ -526,6 +529,9 @@ type Session struct {
 	enabled        bool
 	musicDesired   bool
 	musicPlaying   bool
+	ambDesiredID   string
+	ambDesiredGain float64
+	ambPlayingID   string
 	seq            uint64
 	dropped        uint64
 	closed         bool
@@ -536,6 +542,7 @@ type Session struct {
 
 var _ sfx.AudioSession = (*Session)(nil)
 var _ sfx.Player = (*Session)(nil)
+var _ sfx.AmbiencePlayer = (*Session)(nil)
 
 func (s *Session) nextSeq() uint64 {
 	s.mu.Lock()
@@ -548,12 +555,20 @@ func (s *Session) syncEventLocked() Event {
 	// Seq 0 marks an out-of-band state snapshot so sending sync on SSE connect
 	// never advances the receiver's high-water mark past already-queued play
 	// events waiting in s.queue.
+	ambID := ""
+	ambGain := 0.0
+	if s.enabled && s.ambDesiredID != "" {
+		ambID = s.ambDesiredID
+		ambGain = s.ambDesiredGain
+	}
 	return Event{
-		Seq:          0,
-		Type:         "sync",
-		Enabled:      s.enabled,
-		MusicActive:  s.enabled && s.musicDesired,
-		ServerUnixMS: s.bridge.nowFunc().UnixMilli(),
+		Seq:            0,
+		Type:           "sync",
+		Enabled:        s.enabled,
+		MusicActive:    s.enabled && s.musicDesired,
+		AmbienceID:     ambID,
+		AmbienceGainDB: ambGain,
+		ServerUnixMS:   s.bridge.nowFunc().UnixMilli(),
 	}
 }
 
@@ -731,6 +746,58 @@ func (s *Session) StopMusic() {
 	})
 }
 
+func (s *Session) PlayAmbience(id string, gainDB float64) {
+	if !AllowedAmbienceID(id) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.ambDesiredID = id
+	s.ambDesiredGain = gainDB
+	if !s.enabled {
+		return
+	}
+	s.ambPlayingID = id
+	s.seq++
+	s.enqueueLocked(Event{
+		Seq:            s.seq,
+		Type:           "ambience_play",
+		ID:             id,
+		GainDB:         gainDB,
+		Enabled:        true,
+		MusicActive:    s.musicPlaying,
+		AmbienceID:     id,
+		AmbienceGainDB: gainDB,
+		ServerUnixMS:   s.bridge.nowFunc().UnixMilli(),
+	})
+}
+
+func (s *Session) StopAmbience(fade time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.ambDesiredID = ""
+	s.ambDesiredGain = 0
+	if s.ambPlayingID == "" {
+		return
+	}
+	s.ambPlayingID = ""
+	s.seq++
+	s.enqueueLocked(Event{
+		Seq:          s.seq,
+		Type:         "ambience_stop",
+		FadeMS:       fade.Milliseconds(),
+		Enabled:      s.enabled,
+		MusicActive:  s.musicPlaying,
+		ServerUnixMS: s.bridge.nowFunc().UnixMilli(),
+	})
+}
+
 func (s *Session) SetEnabled(on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -740,6 +807,7 @@ func (s *Session) SetEnabled(on bool) {
 	s.enabled = on
 	if !on {
 		s.musicPlaying = false
+		s.ambPlayingID = ""
 		s.seq++
 		s.enqueueLocked(Event{
 			Seq:          s.seq,
@@ -750,8 +818,8 @@ func (s *Session) SetEnabled(on bool) {
 		})
 		return
 	}
-	// Turning sound back on: if the game still wants intro music playing, start
-	// it cleanly once without double playback.
+	// Turning sound back on: resume desired intro music and/or scene ambience cleanly.
+	sent := false
 	if s.musicDesired && !s.musicPlaying {
 		s.musicPlaying = true
 		s.seq++
@@ -763,7 +831,25 @@ func (s *Session) SetEnabled(on bool) {
 			MusicActive:  true,
 			ServerUnixMS: s.bridge.nowFunc().UnixMilli(),
 		})
-	} else {
+		sent = true
+	}
+	if s.ambDesiredID != "" && s.ambPlayingID != s.ambDesiredID {
+		s.ambPlayingID = s.ambDesiredID
+		s.seq++
+		s.enqueueLocked(Event{
+			Seq:            s.seq,
+			Type:           "ambience_play",
+			ID:             s.ambDesiredID,
+			GainDB:         s.ambDesiredGain,
+			Enabled:        true,
+			MusicActive:    s.musicPlaying,
+			AmbienceID:     s.ambDesiredID,
+			AmbienceGainDB: s.ambDesiredGain,
+			ServerUnixMS:   s.bridge.nowFunc().UnixMilli(),
+		})
+		sent = true
+	}
+	if !sent {
 		s.enqueueLocked(s.syncEventLocked())
 	}
 }

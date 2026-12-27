@@ -376,13 +376,13 @@ func TestWireBudget(t *testing.T) {
 		{"next character", keyRight, 3_000},
 		{"next page", tea.Key{Code: tea.KeyPgDown}, 48_000},
 		{"intro", keyEnter, 110_000},
-		{"game", keyEnter, 5_500},
+		{"game", keyEnter, 22_000},
 		{"move focus", keyRight, 250},
 		{"hide cards", keySpace, 56_000},
 		{"scroll one row", keyDown, 4_600},
 		{"scroll another row", keyDown, 4_600},
 		{"scroll back", keyUp, 4_600},
-		{"pause", keyP, 2_500},
+		{"pause", keyP, 3_500},
 	} {
 		if step.key != (tea.Key{}) {
 			g.p.Send(tea.KeyPressMsg(step.key))

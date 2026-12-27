@@ -39,6 +39,7 @@ type Config struct {
 	MaxWidth       int
 	MaxHeight      int
 	Colors         string // truecolor, 256, 16
+	Renderer       string // "direct" (default pure-Go ANSI) or "legacy" (Bubble Tea string parser)
 	ASCII          bool
 	ReducedMotion  bool
 	Direct         bool // skip lobby menu and launch straight into Midnight Royale
@@ -91,6 +92,9 @@ func (c Config) WithDefaults() Config {
 	if c.Colors == "" {
 		c.Colors = "truecolor"
 	}
+	if c.Renderer == "" {
+		c.Renderer = "direct"
+	}
 	return c
 }
 
@@ -101,6 +105,11 @@ func (c Config) Validate() (colorprofile.Profile, error) {
 	}
 	if c.IdleTimeout < 0 || c.MaxTimeout < 0 {
 		return 0, fmt.Errorf("sshserver: timeouts must be non-negative")
+	}
+	switch c.Renderer {
+	case "", "direct", "legacy":
+	default:
+		return 0, fmt.Errorf("sshserver: unknown renderer %q (want direct, legacy)", c.Renderer)
 	}
 	switch c.Colors {
 	case "truecolor":

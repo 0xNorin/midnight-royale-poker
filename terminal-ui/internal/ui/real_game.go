@@ -305,7 +305,11 @@ func (m *Model) resolveLevelEnd() {
 		m.DrawerOpen = false
 		m.Reveal = 0
 		m.Focus = "art"
-		m.openModal("victory")
+		if m.HasPendingMilestoneSave() {
+			m.openModal("victory")
+		} else {
+			m.Modal = ""
+		}
 		m.startVictorySound()
 	case run.Advance:
 		// A settled opponent bust proves the next image before the player

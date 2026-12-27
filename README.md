@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-3.0.0-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.1.0-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
@@ -38,8 +38,9 @@ or manually open Online High Scores. You sit down at the table, play a few
 hands, and somehow the hours get away from you.
 
 It is written in Go with [Bubble Tea](https://github.com/charmbracelet/bubbletea)
-and draws its characters as half-block ANSI art, so a TrueColor terminal is the
-whole system requirement.
+and a pure-Go direct ANSI frame encoder (`directterm`) that draws its
+characters, living scene effects, and Amiga-inspired poker table as half-block
+ANSI art, so a TrueColor terminal is the whole system requirement.
 
 > **18+ (both modes)** — **SFW** is the default on Check-in and includes
 > swimwear and masked adult scenes. **NSFW** (unmasked stylized pixel-art nudity
@@ -135,7 +136,7 @@ Midnight Royale can be played in three distinct modes:
   <img src="docs/readme/character-select.webp" alt="Character select — portraits of Amber, Bianca and Celeste with the prompt Choose your opponent" width="49%">
 </p>
 <p align="center">
-  <img src="docs/readme/hand.webp" alt="A hand against Jenny — choosing cards to exchange, with chip counts shown" width="49%">
+  <img src="docs/readme/hand.webp" alt="A hand against Jenny — Amiga-inspired poker table with rounded pixel cards, woven discard backs, and Stage 1/4 indicator" width="49%">
   <img src="docs/readme/opponents.webp" alt="Opponent select for the Grand Riviera Hotel — Candy, Roxanne and Tiffany" width="49%">
 </p>
 
@@ -145,11 +146,13 @@ The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 o
 larger is recommended. A smaller window shows a resize hint instead of the table.
 Press `F1` (or `?`) at any time for the full control and rules reference.
 
-> **Version note:** **3.0.0** rebuilds all 180 character scenes, 36 selector
-> faces, 180 portrait animations and SFW masks in crisp retro pixel art (on top
-> of **2.5.0**'s offline-first desktop default and SFW-by-default Check-in). If
-> you download a different version from GitHub Releases, replace `3.0.0` in the
-> commands below with that version number.
+> **Version note:** **3.1.0** adds 180 living scenes, an Amiga-inspired poker
+> table and modal chrome, a zero-alloc pure-Go direct ANSI renderer with
+> hardware DECSTBM scrolling, and optional lazy-loaded Opus ambience loops over
+> SSH browser audio (building on **3.0.0**'s retro pixel-art overhaul and
+> **2.5.0**'s offline-first desktop default). If you download a different
+> version from GitHub Releases, replace `3.1.0` in the commands below with that
+> version number.
 
 ### Option 1 — Play over SSH (no download)
 
@@ -182,7 +185,7 @@ Download the desktop ZIP for your operating system and CPU architecture — plus
 the `SHA256SUMS` file — from
 **[GitHub Releases (latest)](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.0.0`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.0`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64 / Intel / AMD) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -201,7 +204,7 @@ the `SHA256SUMS` file — from
   server archive.
 
 Place the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-SHA-256 checksum **before** unpacking, then extract and start. Replace `3.0.0`
+SHA-256 checksum **before** unpacking, then extract and start. Replace `3.1.0`
 with the version you downloaded if you choose a different release.
 
 #### Linux (x86_64 or ARM64)
@@ -209,7 +212,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.0.0"
+  VER="3.1.0"
   TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -228,7 +231,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.0.0"
+  VER="3.1.0"
   TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -250,7 +253,7 @@ for the verified binary after checking `SHA256SUMS`.)*
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $ver = '3.0.0'
+    $ver = '3.1.0'
     $pkg = "midnight-royale-$ver-windows-amd64"
     $zip = "$pkg.zip"
     if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

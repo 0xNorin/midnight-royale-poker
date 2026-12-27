@@ -160,8 +160,8 @@ func TestShortStackStageTransitionsFromRealSettlement(t *testing.T) {
 				}
 				shortTrace(t, m, "next-stage-500-each-minus-one-ante")
 			} else {
-				if m.Stage != 5 || m.Phase != "victory" || m.Modal != "victory" || !m.character().Completed || !cp.Completed || !slices.Equal(cp.EarnedImages, []int{2, 3, 4, 5}) {
-					t.Fatalf("final unlock/completion missing: stage=%d phase=%s %+v", m.Stage, m.Phase, cp)
+				if m.Stage != 5 || m.Phase != "victory" || m.Modal != "" || !m.character().Completed || !cp.Completed || !slices.Equal(cp.EarnedImages, []int{2, 3, 4, 5}) {
+					t.Fatalf("final unlock/completion missing: stage=%d phase=%s modal=%q %+v", m.Stage, m.Phase, m.Modal, cp)
 				}
 				m.applyLevelTransition()
 				m.applyOpponentMessage(msg)

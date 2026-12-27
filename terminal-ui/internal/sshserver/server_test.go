@@ -528,12 +528,15 @@ func TestConfigValidation(t *testing.T) {
 }
 
 type fakeAudioSession struct {
-	mu        sync.Mutex
-	enabled   bool
-	paired    bool
-	onPaired  func()
-	playCount int
-	musicOn   bool
+	mu           sync.Mutex
+	enabled      bool
+	paired       bool
+	onPaired     func()
+	playCount    int
+	musicOn      bool
+	ambienceID   string
+	ambienceGain float64
+	ambienceStop int
 }
 
 func (f *fakeAudioSession) Play(string)             { f.mu.Lock(); f.playCount++; f.mu.Unlock() }
@@ -541,7 +544,19 @@ func (f *fakeAudioSession) Stop(string)             {}
 func (f *fakeAudioSession) PlayMusic()              { f.mu.Lock(); f.musicOn = true; f.mu.Unlock() }
 func (f *fakeAudioSession) FadeMusic(time.Duration) { f.mu.Lock(); f.musicOn = false; f.mu.Unlock() }
 func (f *fakeAudioSession) StopMusic()              { f.mu.Lock(); f.musicOn = false; f.mu.Unlock() }
-func (f *fakeAudioSession) SetEnabled(on bool)      { f.mu.Lock(); f.enabled = on; f.mu.Unlock() }
+func (f *fakeAudioSession) PlayAmbience(id string, gainDB float64) {
+	f.mu.Lock()
+	f.ambienceID = id
+	f.ambienceGain = gainDB
+	f.mu.Unlock()
+}
+func (f *fakeAudioSession) StopAmbience(time.Duration) {
+	f.mu.Lock()
+	f.ambienceID = ""
+	f.ambienceStop++
+	f.mu.Unlock()
+}
+func (f *fakeAudioSession) SetEnabled(on bool) { f.mu.Lock(); f.enabled = on; f.mu.Unlock() }
 func (f *fakeAudioSession) PairInfo() AudioPairInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -669,8 +684,8 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 	if strings.Contains(settingsView, "Copy SSH terminal helper command") {
 		t.Fatalf("in-game SSH Settings should not contain removed terminal helper row")
 	}
-	// Move down 4 rows (0->1->2->3->4 browser) and activate browser link copy.
-	for range 4 {
+	// Move down 5 rows (0->1->2->3->4 fx->5 browser) and activate browser link copy.
+	for range 5 {
 		_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
 	}
 	_, clipCmd := menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
@@ -750,4 +765,253 @@ func TestSSHLobbyStartsLiveAnimatedIntroFromT0(t *testing.T) {
 	if laterFrame == firstFrame {
 		t.Fatal("animated opening intro frame did not change after advancing ticks from SSH lobby")
 	}
+}
+
+// TestSSHMidGameAudioPairingStartsSceneAmbience verifies that pairing browser
+// audio AFTER already entering a living scene immediately triggers that scene's
+// Opus ambience loop (without waiting for another keypress), and leaving stops it.
+func TestSSHMidGameAudioPairingStartsSceneAmbience(t *testing.T) {
+	assets := mustTestAssets(t)
+	audio := &fakeAudioSession{}
+	menu := NewMenuModel(assets, SessionOptions{
+		ReducedMotion:     false,
+		DeterministicSeed: 13,
+		Audio:             audio,
+	}, true, 240, 100)
+	defer menu.Close()
+
+	_, _ = menu.Update(tea.WindowSizeMsg{Width: 104, Height: 40})
+	// Walk straight into Amy (Grand Riviera) gameplay with sound still muted.
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // opening -> adult-content
+	time.Sleep(300 * time.Millisecond)
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // adult-content -> collection
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // collection -> select
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // select -> intro
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // intro -> game (amy01)
+	if menu.game.Screen != "game" {
+		t.Fatalf("expected game screen, got %q", menu.game.Screen)
+	}
+	audio.mu.Lock()
+	if audio.ambienceID != "" {
+		t.Fatalf("muted SSH session started ambience %q before pairing", audio.ambienceID)
+	}
+	audio.paired = true
+	audio.mu.Unlock()
+
+	// Mid-game browser audio pairing fires audioPairedMsg -> ambience must start immediately!
+	_, _ = menu.Update(audioPairedMsg{})
+	audio.mu.Lock()
+	gotID := audio.ambienceID
+	audio.mu.Unlock()
+	if gotID == "" {
+		t.Fatal("mid-game audioPairedMsg did not immediately start active scene ambience")
+	}
+	t.Logf("mid-game SSH pairing immediately started scene ambience: %q", gotID)
+
+	// Skip deal reveal, then leave game back to select (pause -> Quit to Main Menu -> Yes) -> stops ambience cleanly.
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // skip deal reveal
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Text: "p"}))
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: 'h', Text: "h"}))
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyLeft}))
+	_, _ = menu.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if menu.game.Screen != "select" {
+		t.Fatalf("expected select screen after quit-to-menu, got screen=%q modal=%q", menu.game.Screen, menu.game.Modal)
+	}
+	audio.mu.Lock()
+	stoppedID := audio.ambienceID
+	stopCount := audio.ambienceStop
+	audio.mu.Unlock()
+	if stoppedID != "" || stopCount == 0 {
+		t.Fatalf("leaving scene did not stop ambience: id=%q stops=%d", stoppedID, stopCount)
+	}
+}
+
+// TestSSHLivingFXRealWireBandwidthAndProfiles measures actual live SSH wire
+// bytes/sec on Nadia01 (ocean + palm living scene) under NORMAL (6 Hz),
+// SPARSAM (3 Hz), and OFF profiles over the default directterm Wish SSH pipeline.
+func TestSSHLivingFXRealWireBandwidthAndProfiles(t *testing.T) {
+	assets := mustTestAssets(t)
+	srv, err := Start(Config{
+		Listen:            "127.0.0.1:0",
+		HostKeyPath:       filepath.Join(t.TempDir(), "host_ed25519"),
+		MaxSessions:       4,
+		RateEvery:         0,
+		Colors:            "truecolor",
+		Renderer:          "direct",
+		Direct:            true,
+		ReducedMotion:     false,
+		DeterministicSeed: 13,
+	}, assets, t.Logf)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Shutdown(context.Background())
+
+	client := dialTestSSH(t, srv)
+	defer client.Close()
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	defer sess.Close()
+
+	if err := sess.RequestPty("xterm-256color", 40, 104, gossh.TerminalModes{}); err != nil {
+		t.Fatalf("RequestPty: %v", err)
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	if err := sess.Shell(); err != nil {
+		t.Fatalf("Shell: %v", err)
+	}
+
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	var totalBytes int64
+	go func() {
+		tmp := make([]byte, 8192)
+		for {
+			n, rerr := stdout.Read(tmp)
+			if n > 0 {
+				mu.Lock()
+				buf.Write(tmp[:n])
+				totalBytes += int64(n)
+				mu.Unlock()
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+	waitFor := func(substr string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			s := buf.String()
+			mu.Unlock()
+			if strings.Contains(s, substr) {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q over SSH", substr)
+	}
+	measureWindow := func(dur time.Duration) int64 {
+		time.Sleep(250 * time.Millisecond) // let transition frame settle
+		mu.Lock()
+		start := totalBytes
+		mu.Unlock()
+		time.Sleep(dur)
+		mu.Lock()
+		end := totalBytes
+		mu.Unlock()
+		return end - start
+	}
+
+	// Navigate to Azure Palms -> Nadia (rich ocean + palm living scene) and hide cards
+	waitFor("E N T E R")
+	_, _ = stdin.Write([]byte("\r"))
+	waitFor("C H E C K")
+	time.Sleep(400 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\r")) // collection (Grand Riviera)
+	waitFor("Enter: Open")
+	_, _ = stdin.Write([]byte("\x1b[C")) // Azure Palms Resort
+	time.Sleep(150 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\r")) // select
+	waitFor("Choose your opponent")
+	// Move to Nadia (index 7 in Azure Palms)
+	for range 7 {
+		_, _ = stdin.Write([]byte("\x1b[C"))
+		time.Sleep(30 * time.Millisecond)
+	}
+	waitFor("Nadia")
+	_, _ = stdin.Write([]byte("\r")) // intro
+	waitFor("Start game")
+	_, _ = stdin.Write([]byte("\r")) // game (nadia01)
+	waitFor("Space: Hide cards")
+	time.Sleep(1300 * time.Millisecond) // let initial deal animation finish
+	mu.Lock()
+	buf.Reset()
+	mu.Unlock()
+	_, _ = stdin.Write([]byte(" ")) // hide drawer so full living ocean is visible!
+	// Directterm diffs "Space: Hide cards" -> "Space: Show cards" by sending only "Show"!
+	waitFor("Show")
+
+	// 1. Measure NORMAL (6 Hz) steady-state wire bytes over 1.2s
+	normalBytes := measureWindow(1200 * time.Millisecond)
+	normalKBps := float64(normalBytes) / 1.2 / 1024.0
+
+	// 2. Switch Living scene FX in Settings: NORMAL -> FULL -> OFF (row 4, 2x Enter)
+	mu.Lock()
+	buf.Reset()
+	mu.Unlock()
+	_, _ = stdin.Write([]byte("p"))
+	waitFor("TAKE YOUR TIME")
+	_, _ = stdin.Write([]byte("s"))
+	waitFor("NORMAL")
+	for range 4 {
+		_, _ = stdin.Write([]byte("\x1b[B"))
+		time.Sleep(30 * time.Millisecond)
+	}
+	_, _ = stdin.Write([]byte("\r")) // NORMAL -> FULL
+	time.Sleep(80 * time.Millisecond)
+	mu.Lock()
+	buf.Reset()
+	mu.Unlock()
+	_, _ = stdin.Write([]byte("\r")) // FULL -> OFF
+	waitFor("OFF")
+	_, _ = stdin.Write([]byte("\x1b")) // Settings -> Pause
+	time.Sleep(100 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\x1b")) // Pause -> Game
+	offBytes := measureWindow(1200 * time.Millisecond)
+	offKBps := float64(offBytes) / 1.2 / 1024.0
+
+	// 3. Switch Living scene FX: OFF -> SPARSAM (row 4, 1x Enter)
+	mu.Lock()
+	buf.Reset()
+	mu.Unlock()
+	_, _ = stdin.Write([]byte("p"))
+	waitFor("TAKE YOUR TIME")
+	_, _ = stdin.Write([]byte("s"))
+	waitFor("OFF")
+	for range 4 {
+		_, _ = stdin.Write([]byte("\x1b[B"))
+		time.Sleep(30 * time.Millisecond)
+	}
+	mu.Lock()
+	buf.Reset()
+	mu.Unlock()
+	_, _ = stdin.Write([]byte("\r")) // OFF -> SPARSAM
+	waitFor("SPARSAM")
+	_, _ = stdin.Write([]byte("\x1b"))
+	time.Sleep(100 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\x1b"))
+	sparsamBytes := measureWindow(1200 * time.Millisecond)
+	sparsamKBps := float64(sparsamBytes) / 1.2 / 1024.0
+
+	t.Logf("LIVE SSH NADIA01 WIRE BANDWIDTH (104x40 TrueColor directterm): NORMAL(6Hz)=%.2f kB/s (%d B), SPARSAM(3Hz)=%.2f kB/s (%d B), OFF=%.2f kB/s (%d B)",
+		normalKBps, normalBytes, sparsamKBps, sparsamBytes, offKBps, offBytes)
+
+	if normalBytes == 0 {
+		t.Fatal("NORMAL (6Hz) living scene emitted 0 bytes over SSH — living FX did not animate")
+	}
+	if normalKBps > 120.0 {
+		t.Fatalf("NORMAL (6Hz) living scene exceeded 120 kB/s ceiling: %.2f kB/s", normalKBps)
+	}
+	if sparsamBytes >= normalBytes {
+		t.Fatalf("SPARSAM (3Hz, %d B) was not smaller than NORMAL (6Hz, %d B)", sparsamBytes, normalBytes)
+	}
+	if offBytes > 25000 {
+		t.Fatalf("OFF profile emitted unexpectedly high bytes: %d B", offBytes)
+	}
+
+	_, _ = stdin.Write([]byte("q"))
+	time.Sleep(150 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\r"))
 }

@@ -313,8 +313,13 @@ func (m *Model) blitDrawer(c *Canvas, d *Canvas, g Geometry) {
 // showdownDrawer renders the result inspection view inside the existing card
 // area: opponent hand by default, "Show my hand" toggle, and Continue.
 func (m *Model) showdownDrawer(c *Canvas, t Theme) {
+	if !m.Config.ASCII {
+		m.renderAmigaShowdownDrawer(c, t)
+		return
+	}
 	g := m.geometry()
 	d := newCanvas(m.W-2, g.DrawerH, t.Panel)
+	d.ASCII = m.Config.ASCII
 	defer d.release()
 	d.HoverID = m.HoverID
 	pt := t

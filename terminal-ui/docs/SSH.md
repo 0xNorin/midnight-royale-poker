@@ -72,6 +72,7 @@ gracefully.
 | `-idle-timeout` | `15m` | Per-session idle timeout |
 | `-max-timeout` | `4h` | Absolute session duration cap |
 | `-colors` | `truecolor` | Color profile (`truecolor`, `256`, `16`) |
+| `-renderer` | `direct` | Terminal renderer (`direct` pure-Go ANSI with DECSTBM scroll & backpressure, or `legacy` Bubble Tea) |
 | `-ascii` | `false` | ASCII UI symbols and card suits (artwork stays Unicode) |
 | `-reduced-motion` | `false` | Immediate drawer reveal |
 | `-direct` | `false` | Skip the SSH lobby menu and enter Midnight Royale directly |
@@ -171,9 +172,13 @@ When `MR_PROFILE_DB` is set to an initialized SQLite database path:
   `*ui.Model` (`DisableSave: true`), sharing only immutable decoded artwork.
   Every new connection sees the standard 18+ gate, and nothing is written to the
   server's filesystem.
-- **SSH compression note:** `golang.org/x/crypto/ssh` (used by Wish) only
-  negotiates `compression: none`, even when a client passes `ssh -C`. Raw ANSI
-  wire efficiency therefore maps 1:1 to TCP bytes sent over SSH.
+- **SSH wire efficiency & living scenes:** `golang.org/x/crypto/ssh` (used by
+  Wish) negotiates `compression: none`, so raw ANSI wire efficiency maps 1:1 to
+  TCP bytes sent over SSH. The default `direct` renderer encodes `[]cell.Cell`
+  diffs directly with zero steady-state allocations, `BSU/ESU` synchronized
+  updates, `TCP_NODELAY`, hardware `DECSTBM` portrait scrolling (~88% smaller
+  scroll frames), and automatic backpressure step-down (`NORMAL` ~3.9 kB/s at
+  6 Hz → `SPARSAM` ~0.7 kB/s at 3 Hz → `OFF` 0 B/s).
 
 ## Optional local audio over SSH
 
@@ -185,13 +190,17 @@ started with `make ssh-local-audio` (`-audio-listen 127.0.0.1:22223`), option
   and click **Enable Audio**.
 - The `#pair=` fragment is never sent over HTTP and is cleared from the address
   bar immediately.
-- The 29-track SHA-256-verified sound pack (~1.5 MB: intro theme, 10 table/UI
-  sound effects, and 18 subtle giggle cues) caches in the browser once (`0 B`
-  on subsequent sessions).
+- The 29-track SHA-256-verified base sound pack (~1.5 MB: intro theme, 10
+  table/UI sound effects, and 18 subtle giggle cues) caches in the browser once
+  (`0 B` on subsequent sessions). When built with `AMBIENCE_DIR=<path> make sound-pack`
+  (`cmd/packsound -ambience-dir`), up to 15 optional `.opus` background ambience
+  loops are also included in the manifest and fetched lazily per scene with
+  1.5 s Web Audio crossfades (cached forever by SHA-256).
 - The audio bridge sends only allowlisted sound IDs (`internal/sfx`) and
   playback commands (`play`, `stop`, `music_play`, `music_fade`, `music_stop`,
-  `mute`, `sync`, `revoke`) — never cards, game state, or audio PCM streams.
-  Pairing auto-enables sound in the SSH session immediately and revokes on SSH
+  `ambience_play`, `ambience_stop`, `mute`, `sync`, `revoke`) — never cards,
+  game state, or audio PCM streams. Pairing auto-enables sound (and starts any
+  active scene ambience) in the SSH session immediately and revokes on SSH
   disconnect.
 - If you prefer offline audio without keeping a browser tab open, install the
   native desktop binary (`midnight-royale`), which embeds all 29 audio tracks.

@@ -306,8 +306,12 @@ func TestPlaythroughVictoryThenRematch(t *testing.T) {
 	m.Stage = run.MaxLevel
 	m.Game.ForceBustForFixture(game.Opponent)
 	m.resolveLevelEnd()
+	if m.Phase != "victory" || m.Stage != 5 || m.Modal != "" {
+		t.Fatalf("final level win should land on unobstructed image 5: stage=%d phase=%q modal=%q", m.Stage, m.Phase, m.Modal)
+	}
+	pressNamed(m, tea.KeyEscape) // Esc opens victory menu
 	if m.Modal != "victory" {
-		t.Fatalf("final level win did not open the victory modal: %q", m.Modal)
+		t.Fatalf("Esc did not open the victory modal: %q", m.Modal)
 	}
 	pressRune(m, 'r') // "r" rematches straight away
 	if m.Modal != "" {

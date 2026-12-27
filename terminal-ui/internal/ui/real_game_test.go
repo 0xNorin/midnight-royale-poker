@@ -140,8 +140,8 @@ func TestVictoryOnLevelFourAndCompletion(t *testing.T) {
 	}
 	m.Game.ForceBustForFixture(game.Opponent)
 	m.resolveLevelEnd()
-	if m.Stage != 5 || m.Phase != "victory" || m.Modal != "victory" {
-		t.Fatalf("victory state missing: stage=%d phase=%s modal=%s", m.Stage, m.Phase, m.Modal)
+	if m.Stage != 5 || m.Phase != "victory" || m.Modal != "" {
+		t.Fatalf("victory state mismatch (expected unobstructed stage 5): stage=%d phase=%s modal=%q", m.Stage, m.Phase, m.Modal)
 	}
 	if !m.character().Completed {
 		t.Fatal("character not marked completed")

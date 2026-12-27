@@ -103,6 +103,12 @@
   let activeNodes = new Map();
   let musicSource = null;
   let musicGain = null;
+  let ambSource = null;
+  let ambGain = null;
+  let ambActiveId = '';
+  let ambDesiredId = '';
+  let ambDesiredGainDB = 0;
+  let ambSeq = 0;
   let es = null;
   let lastSeq = 0;
   let localMuted = false;
@@ -199,10 +205,13 @@
       const resp = await fetch('/pack/manifest.json', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       manifest = await resp.json();
+      const ambNote = (manifest.ambience && manifest.ambience.length)
+        ? ` + ${manifest.ambience.length} lazy Opus ambience loops (${fmtBytes(manifest.total_ambience_bytes || 0)}, fetched per scene)`
+        : '';
       els.packInfo.textContent =
         `Pack v${manifest.version} (${manifest.codec_summary}): ` +
         `SFX ${fmtBytes(manifest.total_sfx_bytes)} + Music ${fmtBytes(manifest.total_music_bytes)} = ` +
-        `${fmtBytes(manifest.total_bytes)} total (cached by SHA-256).`;
+        `${fmtBytes(manifest.total_bytes)} initial${ambNote} (cached by SHA-256).`;
     } catch (e) {
       els.packInfo.className = 'status bad';
       els.packInfo.textContent = 'Sound pack unavailable: ' + e.message;
@@ -278,9 +287,80 @@
     musicGain = null;
   }
 
+  function dbToGain(db) { return Math.pow(10, (Number(db) || 0) / 20); }
+
+  function stopAmbience(fadeMs) {
+    ambSeq++;
+    ambActiveId = '';
+    if (!ambSource) { ambGain = null; return; }
+    const oldSrc = ambSource, oldGain = ambGain;
+    ambSource = null; ambGain = null;
+    if (ctx && oldGain && fadeMs > 40) {
+      const now = ctx.currentTime;
+      const dur = Math.min(2.5, fadeMs / 1000);
+      oldGain.gain.cancelScheduledValues(now);
+      oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+      oldGain.gain.linearRampToValueAtTime(0.0001, now + dur);
+      setTimeout(() => { try { oldSrc.stop(); } catch (_) {} }, dur * 1000 + 80);
+    } else {
+      try { oldSrc.stop(); } catch (_) {}
+    }
+  }
+
+  async function playAmbience(id, gainDB) {
+    ambDesiredId = id || '';
+    ambDesiredGainDB = Number(gainDB) || 0;
+    if (!ctx || localMuted || !serverEnabled || !id) { stopAmbience(500); return; }
+    if (!manifest || !manifest.ambience) return;
+    const tr = manifest.ambience.find(t => t.id === id);
+    if (!tr) return;
+    if (ambActiveId === id && ambSource && ambGain) {
+      ambGain.gain.setTargetAtTime(dbToGain(ambDesiredGainDB), ctx.currentTime, 0.15);
+      return;
+    }
+    const seq = ++ambSeq;
+    try {
+      let abuf = buffers.get('amb:' + id);
+      if (!abuf) {
+        const raw = await fetchVerifiedTrack(tr);
+        if (seq !== ambSeq || localMuted || !serverEnabled) return;
+        abuf = await ctx.decodeAudioData(raw.slice(0));
+        buffers.set('amb:' + id, abuf);
+        updateAudioStat();
+      }
+      if (seq !== ambSeq || localMuted || !serverEnabled) return;
+      ensureAudioRunning();
+      const now = ctx.currentTime;
+      const target = dbToGain(ambDesiredGainDB);
+      if (ambSource && ambGain) {
+        const oldSrc = ambSource, oldGain = ambGain;
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+        oldGain.gain.linearRampToValueAtTime(0.0001, now + 1.5);
+        setTimeout(() => { try { oldSrc.stop(); } catch (_) {} }, 1600);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = abuf;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(target, now + 1.5);
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      ambSource = src;
+      ambGain = gain;
+      ambActiveId = id;
+      log(`Ambience looping: ${id} (${ambDesiredGainDB.toFixed(1)} dB)`);
+    } catch (e) {
+      log(`Ambience ${id} skipped: ${e.message}`);
+    }
+  }
+
   function stopAll() {
     for (const id of Array.from(activeNodes.keys())) stopTrack(id);
     stopMusic();
+    stopAmbience(250);
   }
 
   function ensureAudioRunning() {
@@ -363,15 +443,23 @@
       case 'music_play': wantMusic = true; playMusic(); break;
       case 'music_fade': wantMusic = false; fadeMusic(ev.fade_ms); break;
       case 'music_stop': wantMusic = false; stopMusic(); break;
+      case 'ambience_play': playAmbience(ev.id, ev.gain_db); break;
+      case 'ambience_stop': ambDesiredId = ''; stopAmbience(ev.fade_ms || 800); break;
       case 'mute': wantMusic = false; stopAll(); break;
       case 'sync':
         wantMusic = !!(ev.enabled && ev.music_active);
-        if (!ev.enabled) stopAll();
-        else if (wantMusic) playMusic();
-        else stopMusic();
+        if (!ev.enabled) {
+          stopAll();
+        } else {
+          if (wantMusic) playMusic();
+          else stopMusic();
+          if (ev.ambience_id) playAmbience(ev.ambience_id, ev.ambience_gain_db);
+          else { ambDesiredId = ''; stopAmbience(500); }
+        }
         break;
       case 'revoke':
         wantMusic = false;
+        ambDesiredId = '';
         stopAll();
         if (es) { es.close(); es = null; }
         els.connStatus.className = 'status muted';
@@ -437,6 +525,11 @@
         wantMusic = true;
         playMusic();
       }
+      if (ambDesiredId && serverEnabled && !localMuted && !ambSource) {
+        playAmbience(ambDesiredId, ambDesiredGainDB);
+      } else if (paired.state && paired.state.ambience_id && serverEnabled && !localMuted && !ambSource) {
+        playAmbience(paired.state.ambience_id, paired.state.ambience_gain_db);
+      }
     } catch (e) {
       els.connStatus.className = 'status bad';
       els.connStatus.textContent = 'Pairing failed: ' + e.message;
@@ -477,7 +570,10 @@
     localMuted = !localMuted;
     els.mute.textContent = localMuted ? 'Unmute' : 'Mute';
     if (localMuted) stopAll();
-    else if (wantMusic && serverEnabled) playMusic();
+    else {
+      if (wantMusic && serverEnabled) playMusic();
+      if (ambDesiredId && serverEnabled) playAmbience(ambDesiredId, ambDesiredGainDB);
+    }
     log(localMuted ? 'Local playback muted.' : 'Local playback unmuted.');
   });
 

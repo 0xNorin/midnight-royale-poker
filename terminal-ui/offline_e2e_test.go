@@ -993,3 +993,79 @@ func runDNSIsolationInner(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	p4.QuitCleanly(t)
 }
+
+func TestDirectTermVictoryNavigationAndExitInRealPTY(t *testing.T) {
+	bin := buildRealDesktopBinary(t)
+	home := t.TempDir()
+
+	// Launch compiled binary directly on Chloe's Stage 05 victory screen using the
+	// default direct Opt-Go ANSI renderer, testing BOTH keyboard and SGR mouse exit!
+	p := startBinaryInPTY(t, bin,
+		[]string{"--offline", "--no-save", "--screen", "game", "--character", "chloe", "--stage", "5", "--phase", "victory", "--fixture-demo"},
+		isolatedEnv(home, ""),
+	)
+	if !p.WaitOutputContains("C H E C K   I N", 4*time.Second) {
+		t.Fatalf("did not reach Check-in screen")
+	}
+	time.Sleep(450 * time.Millisecond)
+	p.Send("\r") // confirm SFW Check-in -> lands on Chloe 05 unobstructed
+	if !p.WaitOutputContains("Esc/Space: Menu", 4*time.Second) {
+		t.Fatalf("did not reach unobstructed Stage 05 victory screen")
+	}
+	// Open Victory modal with standalone Esc (exercises 50ms ESC timeout in directterm)
+	p.Send("\x1b")
+	if !p.WaitOutputContains("Character selection (Exit)", 3*time.Second) {
+		t.Fatalf("Esc did not open Victory modal")
+	}
+	// Close with Esc, reopen with Space, open Pause with 'p', close Pause with Esc
+	p.Send("\x1b")
+	time.Sleep(150 * time.Millisecond)
+	p.Send(" ")
+	time.Sleep(150 * time.Millisecond)
+	p.Send("p")
+	if !p.WaitOutputContains("TAKE YOUR TIME", 3*time.Second) {
+		t.Fatalf("p inside Victory modal did not open Pause menu")
+	}
+	p.Send("\x1b")
+	time.Sleep(150 * time.Millisecond)
+
+	// Reopen Victory modal with Space, navigate Down + Down to Character selection, press Space!
+	p.Send(" ")
+	time.Sleep(150 * time.Millisecond)
+	p.Send("\x1b[B")
+	time.Sleep(80 * time.Millisecond)
+	p.Send("\x1b[B")
+	time.Sleep(80 * time.Millisecond)
+	p.Send(" ")
+	if !p.WaitOutputContains("Choose your opponent", 3*time.Second) {
+		t.Fatalf("Down+Down+Space on Victory modal did not navigate to Character selection")
+	}
+	p.QuitCleanly(t)
+
+	// Second PTY pass: verify SGR mouse clicks on top header "Menu" AND "Character selection"
+	// (startBinaryInPTY uses 104x40; header Menu is centered at col ~52, row 1;
+	// victoryModal w=80, h=16 -> x=12, y=12, contentX=15, ry=14, buttonY=23 -> Character selection at 0-based (15,25) = 1-based (col=20, row=26)).
+	p2 := startBinaryInPTY(t, bin,
+		[]string{"--offline", "--no-save", "--screen", "game", "--character", "chloe", "--stage", "5", "--phase", "victory", "--fixture-demo"},
+		isolatedEnv(home, ""),
+	)
+	if !p2.WaitOutputContains("C H E C K   I N", 4*time.Second) {
+		t.Fatalf("mouse pass: did not reach Check-in screen")
+	}
+	time.Sleep(450 * time.Millisecond)
+	p2.Send("\r")
+	if !p2.WaitOutputContains("Esc/Space: Menu", 4*time.Second) {
+		t.Fatalf("mouse pass: did not reach unobstructed Stage 05 victory screen")
+	}
+	// Click top-center header "Menu" button via SGR mouse press+release
+	p2.Send("\x1b[<0;52;1M\x1b[<0;52;1m")
+	if !p2.WaitOutputContains("Character selection (Exit)", 3*time.Second) {
+		t.Fatalf("mouse pass: SGR click on header Menu did not open Victory modal")
+	}
+	// Click "Character selection" button via SGR mouse press+release (col=20, row=26)
+	p2.Send("\x1b[<0;20;26M\x1b[<0;20;26m")
+	if !p2.WaitOutputContains("Choose your opponent", 3*time.Second) {
+		t.Fatalf("mouse pass: SGR click on Character selection did not leave Victory screen")
+	}
+	p2.QuitCleanly(t)
+}

@@ -11,6 +11,7 @@ SSH_LISTEN ?= 127.0.0.1:22222
 SSH_AUDIO_LISTEN ?= 127.0.0.1:22223
 SSH_HOST_KEY ?= .mrssh/id_ed25519
 SOUND_PACK_DIR ?= bin/sound-pack
+AMBIENCE_DIR ?=
 
 .PHONY: check lint test portable build ssh-build build-all sound-pack ssh-local ssh-local-audio parity wire bench race cross
 
@@ -42,7 +43,7 @@ validate: build-all
 	$(SSH_BIN) -validate-assets
 
 sound-pack:
-	go run ./cmd/packsound -src assets/sound -out $(SOUND_PACK_DIR) -version $(VERSION)
+	go run ./cmd/packsound -src assets/sound $(if $(AMBIENCE_DIR),-ambience-dir "$(AMBIENCE_DIR)") -out $(SOUND_PACK_DIR) -version $(VERSION)
 
 ssh-local: ssh-build
 	@echo "Starting Midnight Royale SSH on $(SSH_LISTEN) (Ctrl+C to stop)"

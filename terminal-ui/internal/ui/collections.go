@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"midnight-royale/internal/art"
+	"midnight-royale/internal/run"
 )
 
 // CollectionID is the stable machine identifier for a collection. It is never
@@ -99,6 +100,9 @@ func (m *Model) selectCollection(delta int) {
 	if cols[i].ID != m.SelectedCollection {
 		m.SelectedCollection = cols[i].ID
 		m.Selected = 0
+		m.Stage = run.MinLevel
+		m.Scroll = 0
+		m.progressEligible = !m.Config.Demo
 		m.clearRunBinding()
 	}
 }

@@ -265,7 +265,7 @@ func victoryItems() []pauseItem {
 	return []pauseItem{
 		{"victory-close", "Close window"},
 		{"victory-playagain", "Play again"},
-		{"victory-characters", "Character selection"},
+		{"victory-characters", "Character selection (Exit)"},
 	}
 }
 
@@ -306,9 +306,18 @@ func (m *Model) victoryActivateID(id string) {
 		}
 	case "victory-characters":
 		if !m.HasPendingMilestoneSave() {
-			m.goScreen("select")
+			m.leaveVictoryToSelect()
 		}
 	}
+}
+
+// leaveVictoryToSelect clears the completed run's transient match/stage state
+// before returning to character selection so starting another run (same
+// character or after switching collections) always begins cleanly at Stage 1.
+func (m *Model) leaveVictoryToSelect() {
+	m.abandonRun()
+	m.progressEligible = !m.Config.Demo
+	m.goScreen("select")
 }
 
 // selectButtons lists the focusable action buttons on the character-selection

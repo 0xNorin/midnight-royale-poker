@@ -272,5 +272,5 @@ func victoryRow(t Theme, inner int, label, value string, valueColor string, valu
 	if gap < 1 {
 		gap = 1
 	}
-	return labelPart + strings.Repeat(" ", gap) + valuePart
+	return labelPart + paint(strings.Repeat(" ", gap), t.Panel, t.Panel, false) + valuePart
 }

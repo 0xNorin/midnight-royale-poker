@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"midnight-royale/internal/cell"
+	"midnight-royale/internal/directterm"
 	"midnight-royale/internal/profile"
 	"midnight-royale/internal/sfx"
 	"midnight-royale/internal/ui"
@@ -179,10 +180,12 @@ func (m *MenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case audioPairedMsg:
 		// User explicitly paired their browser with this SSH session: enable
 		// audio automatically (even if they already entered the game before
-		// finishing pairing) and trigger an immediate redraw of the audio menu.
+		// finishing pairing), start any active scene ambience immediately, and
+		// trigger an immediate redraw of the audio menu.
 		if m.audio != nil && !m.game.SoundEffects {
 			m.game.SoundEffects = true
 			m.audio.SetEnabled(true)
+			m.game.SyncSceneAmbience()
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
@@ -407,7 +410,37 @@ func (m *MenuModel) View() tea.View {
 	return v
 }
 
+// RenderDirect implements directterm.DirectModel so Wish SSH sessions render
+// directly from []cell.Cell without Canvas.String() or uv.NewStyledString().
+func (m *MenuModel) RenderDirect() (directterm.DirectFrame, func()) {
+	if m.view == viewGame {
+		return m.game.RenderDirect()
+	}
+	grid, w, h := m.renderMenuCells()
+	return directterm.DirectFrame{
+		W:           w,
+		H:           h,
+		Cells:       grid,
+		Title:       "Midnight Royale — SSH",
+		AltScreen:   true,
+		MouseMotion: true,
+		ReportFocus: true,
+	}, nil
+}
+
 func (m *MenuModel) renderMenu() string {
+	grid, w, h := m.renderMenuCells()
+	var out []byte
+	for y := range h {
+		if y > 0 {
+			out = append(out, '\n')
+		}
+		out = cell.AppendANSI(out, grid[y*w:(y+1)*w])
+	}
+	return string(out)
+}
+
+func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
 	w, h := max(20, m.w), max(10, m.h)
 	bg := cell.Hex("#0D101C")
 	panel := cell.Hex("#1B1B2C")
@@ -599,14 +632,7 @@ func (m *MenuModel) renderMenu() string {
 		putText(bx+4, by+boxH-2, "Press Enter or Esc to return to the menu", accent, panel, true)
 	}
 
-	var out []byte
-	for y := range h {
-		if y > 0 {
-			out = append(out, '\n')
-		}
-		out = cell.AppendANSI(out, grid[y*w:(y+1)*w])
-	}
-	return string(out)
+	return grid, w, h
 }
 
 // filterSessionMsg combines Wish's SuspendMsg->ResumeMsg filter, terminal size

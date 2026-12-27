@@ -81,6 +81,7 @@ type Canvas struct {
 	Cells   []cell.Cell // W*H, row by row
 	Hits    []Hit
 	HoverID string
+	ASCII   bool
 	scratch []cell.Cell
 	pooled  *[]cell.Cell
 }
@@ -268,21 +269,7 @@ func (c *Canvas) text(x, y int, s string, t Theme) { c.putStyled(x, y, s, t.Text
 func (c *Canvas) center(y int, s string)           { c.put(max(0, (c.W-ansi.StringWidth(s))/2), y, s) }
 func (c *Canvas) hit(id string, x, y, w, h int)    { c.Hits = append(c.Hits, Hit{id, x, y, w, h}) }
 func (c *Canvas) button(x, y int, label, id string, focus bool, t Theme) {
-	fg, bg := t.Accent, t.Panel
-	if focus || c.HoverID == id {
-		fg, bg = t.BG, t.Accent
-	}
-	w := cell.PlainWidth(label) + 2
-	if y >= 0 && y < c.H && x >= 0 && x < c.W {
-		fgc, bgc := cell.Hex(fg), cell.Hex(bg)
-		row := c.row(y)[x:]
-		row[0] = cell.Cell{Rune: ' ', FG: fgc, BG: bgc, Attr: cell.Bold}
-		n := cell.WritePlain(row[1:], label, fgc, bgc, cell.Bold)
-		if 1+n < len(row) {
-			row[1+n] = cell.Cell{Rune: ' ', FG: fgc, BG: bgc, Attr: cell.Bold}
-		}
-	}
-	c.hit(id, x, y, w, 1)
+	c.drawAmigaButton(x, y, label, id, focus, t)
 }
 
 type borderSet struct{ tl, tr, bl, br, h, v string }
@@ -292,23 +279,13 @@ var (
 	asciiBorder   = borderSet{"+", "+", "+", "+", "-", "|"}
 )
 
-// box draws an empty panel with a border in the accent colour.
+// box draws an empty panel framed with Pass 6B Amiga mahogany/brass chrome
+// (or plain ASCII when c.ASCII is set).
 func (c *Canvas) box(x, y, w, h int, t Theme) {
-	c.fill(x+1, y+1, w-2, h-2, t.Panel)
-	c.putStyled(x, y, "╭", t.Accent, "", false)
-	c.putRepeat(x+1, y, '─', max(0, w-2), t.Accent, "", false)
-	c.putStyled(x+w-1, y, "╮", t.Accent, "", false)
-	c.putStyled(x, y+h-1, "╰", t.Accent, "", false)
-	c.putRepeat(x+1, y+h-1, '─', max(0, w-2), t.Accent, "", false)
-	c.putStyled(x+w-1, y+h-1, "╯", t.Accent, "", false)
-	for i := 1; i < h-1; i++ {
-		c.putStyled(x, y+i, "│", t.Accent, "", false)
-		c.putStyled(x+w-1, y+i, "│", t.Accent, "", false)
-	}
+	c.drawAmigaBox(x, y, w, h, t)
 }
 func (c *Canvas) panel(x, y, w, h int, t Theme) {
-	c.fill(x, y, w, h, t.Panel)
-	c.box(x, y, w-2, h-2, t)
+	c.drawAmigaPanel(x, y, w, h, t)
 }
 
 // Only scratch bytes are shared. String copies the finished frame before

@@ -36,20 +36,27 @@ type TrackEntry struct {
 
 // Manifest is the versioned, content-addressed inventory of a sound pack.
 type Manifest struct {
-	SchemaVersion   int          `json:"schema_version"`
-	Version         string       `json:"version"`
-	PackHash        string       `json:"pack_hash"`
-	CodecSummary    string       `json:"codec_summary"`
-	TotalSFXBytes   int64        `json:"total_sfx_bytes"`
-	TotalMusicBytes int64        `json:"total_music_bytes"`
-	TotalBytes      int64        `json:"total_bytes"`
-	SFX             []TrackEntry `json:"sfx"`
-	Music           []TrackEntry `json:"music"`
+	SchemaVersion      int          `json:"schema_version"`
+	Version            string       `json:"version"`
+	PackHash           string       `json:"pack_hash"`
+	CodecSummary       string       `json:"codec_summary"`
+	TotalSFXBytes      int64        `json:"total_sfx_bytes"`
+	TotalMusicBytes    int64        `json:"total_music_bytes"`
+	TotalAmbienceBytes int64        `json:"total_ambience_bytes,omitempty"`
+	TotalBytes         int64        `json:"total_bytes"`
+	SFX                []TrackEntry `json:"sfx"`
+	Music              []TrackEntry `json:"music"`
+	Ambience           []TrackEntry `json:"ambience,omitempty"`
 }
 
 // AllowedID reports whether id is a valid predefined sound or music identifier.
 func AllowedID(id string) bool {
 	return id == sfx.Music || slices.Contains(sfx.Names, id)
+}
+
+// AllowedAmbienceID reports whether id is a valid predefined Opus ambience loop.
+func AllowedAmbienceID(id string) bool {
+	return slices.Contains(sfx.AmbienceNames, id)
 }
 
 func sha256File(path string) (string, int64, error) {
@@ -67,10 +74,14 @@ func sha256File(path string) (string, int64, error) {
 }
 
 // BuildSoundPack creates a reproducible sound pack directory from srcDir (e.g.
-// assets/sound) into outDir atomically: it writes everything into a staging
-// directory first and swaps it into place only after full SHA-256 verification,
-// so any failure or disk-full error preserves a previously working pack.
+// assets/sound) into outDir atomically.
 func BuildSoundPack(srcDir, outDir, version string) (Manifest, error) {
+	return BuildSoundPackWithAmbience(srcDir, "", outDir, version)
+}
+
+// BuildSoundPackWithAmbience creates a reproducible SHA-256 verified sound pack
+// from srcDir (.ogg SFX/Music) and optional ambienceDir (.opus seamless loops).
+func BuildSoundPackWithAmbience(srcDir, ambienceDir, outDir, version string) (Manifest, error) {
 	if version == "" {
 		version = "dev"
 	}
@@ -136,6 +147,38 @@ func BuildSoundPack(srcDir, outDir, version string) (Manifest, error) {
 	m.Music = append(m.Music, musicEntry)
 	m.TotalMusicBytes += musicEntry.Bytes
 	m.TotalBytes = m.TotalSFXBytes + m.TotalMusicBytes
+
+	if ambienceDir != "" {
+		for _, id := range sfx.AmbienceNames {
+			filename := id + ".opus"
+			srcPath := filepath.Join(ambienceDir, filename)
+			data, err := os.ReadFile(srcPath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return Manifest{}, fmt.Errorf("read ambience %s: %w", filename, err)
+			}
+			sum := sha256.Sum256(data)
+			hexSum := hex.EncodeToString(sum[:])
+			if err := os.WriteFile(filepath.Join(stage, filename), data, 0o644); err != nil {
+				return Manifest{}, fmt.Errorf("write ambience %s: %w", filename, err)
+			}
+			_, _ = io.WriteString(packHash, fmt.Sprintf("ambience:%s:%d:%s\n", id, len(data), hexSum))
+			m.Ambience = append(m.Ambience, TrackEntry{
+				ID:       id,
+				Filename: filename,
+				Codec:    "audio/ogg; codecs=opus",
+				Bytes:    int64(len(data)),
+				SHA256:   hexSum,
+				Category: "ambience",
+			})
+			m.TotalAmbienceBytes += int64(len(data))
+		}
+		if len(m.Ambience) > 0 {
+			m.CodecSummary = "Ogg Vorbis + Opus Ambience"
+		}
+	}
 	m.PackHash = hex.EncodeToString(packHash.Sum(nil))
 
 	manifestBytes, err := json.MarshalIndent(m, "", "  ")
@@ -222,6 +265,29 @@ func VerifySoundPack(dir string) (Manifest, error) {
 	for _, id := range append([]string{sfx.Music}, sfx.Names...) {
 		if !seen[id] {
 			return Manifest{}, fmt.Errorf("manifest missing required track %q", id)
+		}
+	}
+	seenAmb := map[string]bool{}
+	for _, tr := range m.Ambience {
+		if !AllowedAmbienceID(tr.ID) {
+			return Manifest{}, fmt.Errorf("unknown ambience id %q", tr.ID)
+		}
+		if seenAmb[tr.ID] {
+			return Manifest{}, fmt.Errorf("duplicate ambience id %q", tr.ID)
+		}
+		seenAmb[tr.ID] = true
+		if tr.Filename == "" || strings.Contains(tr.Filename, "/") || strings.Contains(tr.Filename, "\\") || strings.Contains(tr.Filename, "..") {
+			return Manifest{}, fmt.Errorf("unsafe ambience filename %q", tr.Filename)
+		}
+		gotSum, gotBytes, err := sha256File(filepath.Join(dir, tr.Filename))
+		if err != nil {
+			return Manifest{}, fmt.Errorf("verify ambience %s: %w", tr.Filename, err)
+		}
+		if gotBytes != tr.Bytes {
+			return Manifest{}, fmt.Errorf("size mismatch for ambience %s: got %d want %d", tr.Filename, gotBytes, tr.Bytes)
+		}
+		if gotSum != tr.SHA256 {
+			return Manifest{}, fmt.Errorf("sha256 mismatch for ambience %s: got %s want %s", tr.Filename, gotSum, tr.SHA256)
 		}
 	}
 	return m, nil

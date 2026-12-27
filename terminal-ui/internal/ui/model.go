@@ -165,6 +165,7 @@ type Model struct {
 	openingElapsed                        float64
 
 	portraitAnim     portraitAnimState
+	livingFX         livingFXState
 	unfocused        bool
 	majorCueUntil    time.Time
 	cardShuffleUntil time.Time
@@ -276,6 +277,7 @@ func New(c Config, a *Assets) *Model {
 		c.Stage = 1
 	}
 	m := &Model{Config: c, Assets: a, Profile: c.Profile, ArtworkMode: c.ArtworkMode, W: 104, H: 40, DrawerOpen: true, Focus: "cards", Held: [5]bool{true, true, true, true, true}, ScrollStep: 3, Characters: ShippedCharacters(), SelectedCollection: DefaultCollectionID, Screen: c.Screen, Phase: c.Phase, Stage: c.Stage, Bet: 50, SoundEffects: true, SelectActionFocus: 1, progressEligible: !c.Demo && c.Stage == run.MinLevel}
+	m.initLivingFX()
 	if c.Collection != "" {
 		for _, col := range Collections() {
 			if col.ID == CollectionID(c.Collection) {
@@ -323,7 +325,13 @@ func (m *Model) fitsMinimum() bool { return m.W >= 100 && m.H >= 35 }
 
 func (m *Model) geometry() Geometry {
 	const drawerHeight = 14
-	return Geometry{ArtY: 2, ArtH: max(0, m.H-3), ArtX: (m.W - 96) / 2, DrawerY: m.H - 1 - drawerHeight, DrawerH: drawerHeight}
+	// On tall modern terminals (H >= 88), dock the 14-row Amiga poker table
+	// cleanly BELOW the full 72-row portrait so the artwork is unobstructed.
+	artH := max(0, m.H-3)
+	if m.H >= 2+sceneRows+drawerHeight+1 {
+		artH = sceneRows
+	}
+	return Geometry{ArtY: 2, ArtH: artH, ArtX: (m.W - 96) / 2, DrawerY: m.H - 1 - drawerHeight, DrawerH: drawerHeight}
 }
 func (m *Model) resize(w, h int) {
 	m.helpBackdrop = nil
@@ -686,6 +694,14 @@ func (m *Model) activate() {
 	case "intro":
 		if m.accessible() || m.devEnabled() {
 			if !m.Config.Demo {
+				// Every real run entered from the character intro starts at
+				// Stage 1 unless a developer fixture explicitly set a valid
+				// playable stage (1..4). Prevents a stale Stage 5 from a prior
+				// victory from ever skipping stages 1..4.
+				if !m.devEnabled() || m.Stage < run.MinLevel || m.Stage > run.MaxLevel {
+					m.Stage = run.MinLevel
+					m.progressEligible = true
+				}
 				m.beginRun()
 				if err := m.startRealMatch(); err != nil {
 					m.Notice = err.Error()
@@ -830,7 +846,9 @@ func (m *Model) keyEvent(k string, repeat bool) {
 	if k == "esc" {
 		switch m.Screen {
 		case "game":
-			if m.DrawerOpen {
+			if m.Phase == "victory" {
+				m.openModal("victory")
+			} else if m.DrawerOpen {
 				m.toggle()
 			} else {
 				m.openModal("pause")
@@ -1157,19 +1175,21 @@ func (m *Model) modalKey(k string) {
 	case "victory":
 		items := m.victoryItems()
 		switch k {
-		case "enter":
+		case "enter", "space":
 			m.victoryActivateIndex(m.ModalFocus)
 		case "tab", "down", "right":
 			m.ModalFocus = (m.ModalFocus + 1) % len(items)
 		case "shift+tab", "up", "left":
 			m.ModalFocus = (m.ModalFocus - 1 + len(items)) % len(items)
+		case "p":
+			m.openModal("pause")
 		case "r":
 			if !m.HasPendingMilestoneSave() {
 				m.playAgain()
 			}
 		case "c":
 			if !m.HasPendingMilestoneSave() {
-				m.goScreen("select")
+				m.leaveVictoryToSelect()
 			}
 		}
 	case "help":
@@ -1453,12 +1473,10 @@ func (m *Model) hit(id string) {
 		}
 	case id == "level-continue":
 		m.applyLevelTransition()
-	case id == "victory-close":
-		m.Modal = ""
-	case id == "victory-playagain":
-		m.playAgain()
-	case id == "victory-characters":
-		m.goScreen("select")
+	case id == "victory-menu":
+		m.openModal("victory")
+	case id == "victory-close", id == "victory-playagain", id == "victory-characters":
+		m.victoryActivateID(id)
 	default:
 		var cid string
 		if n, _ := fmt.Sscanf(id, "character:%s", &cid); n == 1 {
@@ -1501,6 +1519,10 @@ func (m *Model) Close() {
 	m.hs.pendingCmd = nil
 	m.stopVictorySound()
 	m.stopIntroMusic()
+	m.stopLivingFXTimer()
+	if ap, ok := m.Audio.(sfx.AmbiencePlayer); ok && ap != nil {
+		ap.StopAmbience(0)
+	}
 	if m.Audio != nil {
 		m.Audio.SetEnabled(false)
 	}
@@ -1539,6 +1561,10 @@ func (m *Model) commands() tea.Cmd {
 	if cmd := m.portraitAnimCommand(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
+	if cmd := m.livingFXCommand(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	m.syncSceneAmbience()
 	target := 0
 	if m.DrawerOpen {
 		target = m.geometry().DrawerH
@@ -1640,6 +1666,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BlurMsg:
 		m.unfocused = true
 		m.suspendPortraitAnim()
+		m.stopLivingFXTimer()
 		m.suspendCheckInAnim()
 		m.clearPointer()
 		m.clearProfileSensitiveInput()
@@ -1665,6 +1692,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.advanceCheckInAnim(v)
 	case portraitAnimMsg:
 		cmd, _ := m.advancePortraitAnim(v)
+		return m, cmd
+	case livingFXMsg:
+		cmd := m.advanceLivingFX(v)
 		return m, cmd
 	case frameMsg:
 		m.animationPending = false

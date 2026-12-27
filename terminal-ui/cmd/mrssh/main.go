@@ -55,7 +55,7 @@ func resolveVersion() string {
 			return v
 		}
 	}
-	return "3.0.0"
+	return "3.1.0"
 }
 
 func run(args []string) error {
@@ -72,6 +72,7 @@ func run(args []string) error {
 	fs.IntVar(&cfg.MaxWidth, "max-width", sshserver.DefaultMaxWidth, "maximum clamped terminal width")
 	fs.IntVar(&cfg.MaxHeight, "max-height", sshserver.DefaultMaxHeight, "maximum clamped terminal height")
 	fs.StringVar(&cfg.Colors, "colors", "truecolor", "terminal color profile: truecolor, 256, 16")
+	fs.StringVar(&cfg.Renderer, "renderer", "direct", "terminal renderer: direct (Opt-Go ANSI) or legacy (Bubble Tea)")
 	fs.BoolVar(&cfg.ASCII, "ascii", false, "ASCII UI symbols and card suits; artwork stays Unicode")
 	fs.BoolVar(&cfg.ReducedMotion, "reduced-motion", false, "immediate drawer reveal")
 	fs.BoolVar(&cfg.Direct, "direct", false, "skip SSH lobby menu and enter Midnight Royale directly")

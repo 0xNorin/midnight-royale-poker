@@ -16,6 +16,7 @@ import (
 	"midnight-royale/assets"
 	"midnight-royale/internal/art"
 	"midnight-royale/internal/cell"
+	"midnight-royale/internal/fxscene"
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/poseanim"
 	"midnight-royale/internal/progress"
@@ -659,7 +660,7 @@ func TestPortraitAnimDoesNotAffectGameplayRNGScoreOrSave(t *testing.T) {
 		m.skipDealReveal()
 
 		var trace []string
-		for step := 0; step < 300 && m.Modal != "victory"; step++ {
+		for step := 0; step < 300 && m.Phase != "victory"; step++ {
 			if driveAnim {
 				_ = m.portraitAnimCommand()
 				now = now.Add(4 * time.Second)
@@ -699,7 +700,7 @@ func TestPortraitAnimDoesNotAffectGameplayRNGScoreOrSave(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if m.Modal != "victory" {
+		if m.Phase != "victory" {
 			t.Fatalf("seeded match did not reach victory (reduced=%v stage=%d)", reduced, m.Stage)
 		}
 		cp := m.Save.Character(progress.GrandRivieraHotel, "amy")
@@ -763,24 +764,23 @@ func TestPortraitGiggleRules(t *testing.T) {
 		t.Fatalf("second A->B on same picture replayed giggle: %v", *sfxLog)
 	}
 
-	// 2. Switch to a new picture within 45s cooldown: cue must be dropped and NOT retried later.
+	// 2. Switch to a new picture within 20s cooldown: cue must be dropped and NOT retried later.
 	m.Stage = 2
-	*now = now.Add(10 * time.Second) // total since last giggle < 45s? Wait: we already added 60s above! Let's reset lastGiggleAt precisely:
 	m.portraitAnim.lastGiggleAt = *now
 	_ = m.portraitAnimCommand()
 	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.01, 0.90, 0.90, 0.90, 0.01}})
-	*now = now.Add(20 * time.Second) // only 20s < 45s cooldown -> dropped!
+	*now = now.Add(10 * time.Second) // 10s < 20s cooldown -> dropped!
 	_, _ = firePortraitTick(m)
 	if len(*sfxLog) != 1 {
-		t.Fatalf("giggle fired during 45s cooldown: %v", *sfxLog)
+		t.Fatalf("giggle fired during 20s cooldown: %v", *sfxLog)
 	}
 	if !m.portraitAnim.giggleConsumed {
 		t.Fatal("blocked giggle must be consumed (not queued/retried)")
 	}
 
-	// 3. Switch to stage 3 after >= 45s cooldown: plays a DIFFERENT clip (excludes last clip idx 4!).
+	// 3. Switch to stage 3 after >= 20s cooldown: plays a DIFFERENT clip (excludes last clip idx 4!).
 	m.Stage = 3
-	*now = now.Add(46 * time.Second)
+	*now = now.Add(25 * time.Second)
 	_ = m.portraitAnimCommand()
 	// IntN returns 4: excluding previous idx 4 shifts 4 -> 5 (giggle-006)!
 	m.setPortraitRNG(&scriptedPortraitRNG{
@@ -792,22 +792,22 @@ func TestPortraitGiggleRules(t *testing.T) {
 		t.Fatalf("second giggle = %v, want second clip %s (excluding %s)", *sfxLog, sfx.Giggles[5], sfx.Giggles[4])
 	}
 
-	// 4. Mute, major cue, and failed 30% draw must drop without setting cooldown.
-	// 4a. Failed draw (>= 0.30).
+	// 4. Mute, major cue, and failed 55% draw must drop without setting cooldown.
+	// 4a. Failed draw (>= 0.55).
 	m.Stage = 4
-	*now = now.Add(50 * time.Second)
+	*now = now.Add(30 * time.Second)
 	prevAt := m.portraitAnim.lastGiggleAt
 	_ = m.portraitAnimCommand()
-	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.30}}) // exact boundary 0.30 -> miss
+	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.55}}) // exact boundary 0.55 -> miss
 	_, _ = firePortraitTick(m)
 	if len(*sfxLog) != 2 || m.portraitAnim.lastGiggleAt != prevAt {
-		t.Fatalf("draw >= 0.30 should not play or stamp cooldown: log=%v", *sfxLog)
+		t.Fatalf("draw >= 0.55 should not play or stamp cooldown: log=%v", *sfxLog)
 	}
 
-	// 4b. Major cue playing (dealReveal or TurnWin) drops giggle.
+	// 4b. Major cue playing (dealReveal or TurnWin) skips giggle WITHOUT permanently burning eligibility.
 	m.selectCharacterByID("chloe")
 	m.Stage = 1
-	*now = now.Add(50 * time.Second)
+	*now = now.Add(30 * time.Second)
 	m.sfx(sfx.TurnWin)
 	beforeLen := len(*sfxLog)
 	_ = m.portraitAnimCommand()
@@ -817,10 +817,13 @@ func TestPortraitGiggleRules(t *testing.T) {
 	if len(*sfxLog) != beforeLen {
 		t.Fatalf("giggle played over active major cue: %v", (*sfxLog)[beforeLen:])
 	}
+	if m.portraitAnim.giggleConsumed {
+		t.Fatal("giggle blocked by majorCuePlaying should preserve eligibility for next calm pose")
+	}
 
 	// 4c. Muted (SoundEffects = false) drops giggle cleanly.
 	m.Stage = 2
-	*now = now.Add(50 * time.Second)
+	*now = now.Add(30 * time.Second)
 	m.SoundEffects = false
 	_ = m.portraitAnimCommand()
 	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.01}})
@@ -832,10 +835,10 @@ func TestPortraitGiggleRules(t *testing.T) {
 	// 5. Pause/settings/resize/focus/deal keep giggleConsumed stable; new match resets it!
 	m.SoundEffects = true
 	m.Stage = 3
-	*now = now.Add(50 * time.Second)
+	*now = now.Add(30 * time.Second)
 	_ = m.portraitAnimCommand()
-	// Consume giggle (miss draw).
-	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.50}})
+	// Consume giggle (miss draw >= 0.55).
+	m.setPortraitRNG(&scriptedPortraitRNG{floats: []float64{0.90, 0.80}})
 	_, _ = firePortraitTick(m)
 	if !m.portraitAnim.giggleConsumed {
 		t.Fatal("expected giggleConsumed after first A->B")
@@ -877,6 +880,7 @@ func TestPortraitAnimWireTraffic(t *testing.T) {
 	mIdle.DrawerOpen = false
 	mIdle.Reveal = 0
 	mIdle.SoundEffects = false
+	mIdle.SetFXProfile(fxscene.ProfileReduced) // isolate poseanim rest from continuous living FX
 	gIdle := startLive(t, mIdle)
 	afterStart := gIdle.settle("portrait-rest")
 	time.Sleep(250 * time.Millisecond)
@@ -909,6 +913,7 @@ func TestPortraitAnimWireTraffic(t *testing.T) {
 		m.DrawerOpen = false
 		m.Reveal = 0
 		m.SoundEffects = false
+		m.SetFXProfile(fxscene.ProfileReduced) // isolate poseanim clip bytes from continuous living FX
 		var nowNano atomic.Int64
 		nowNano.Store(time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC).UnixNano())
 		m.nowFunc = func() time.Time { return time.Unix(0, nowNano.Load()).UTC() }

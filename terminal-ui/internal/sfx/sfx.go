@@ -27,6 +27,25 @@ var Giggles = []string{
 	"giggle-013", "giggle-014", "giggle-015", "giggle-016", "giggle-017", "giggle-018",
 }
 
+// AmbienceNames lists the 15 predefined seamless Opus background ambience loops.
+var AmbienceNames = []string{
+	"arcade",
+	"bar",
+	"calm-outside-lobby",
+	"coastal",
+	"cocktail-bar",
+	"cold-outdoor",
+	"fireplace",
+	"harbour",
+	"lobby",
+	"nighttime-outdoor",
+	"outdoor-rink",
+	"pool-hall",
+	"rain-city",
+	"tropical-evening",
+	"water",
+}
+
 // Names lists every sound effect.
 var Names = append([]string{CardPlace, CardShuffle, CardSlide, ChipLay, Blip, Lost, TurnWin, NewGameStart, Win, Pause}, Giggles...)
 
@@ -38,6 +57,13 @@ type Player interface {
 	FadeMusic(time.Duration)
 	StopMusic()
 	SetEnabled(bool)
+}
+
+// AmbiencePlayer is optionally implemented by Players that support seamless
+// per-scene looping background ambience tracks (Opus in SSH browser audio).
+type AmbiencePlayer interface {
+	PlayAmbience(id string, gainDB float64)
+	StopAmbience(fade time.Duration)
 }
 
 // AudioPairInfo describes an optional SSH sound pack and session pairing details.

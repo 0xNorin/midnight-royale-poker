@@ -3,8 +3,12 @@ package ui
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"midnight-royale/internal/cell"
 	"midnight-royale/internal/game"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/run"
@@ -54,7 +58,7 @@ func TestFullProgressionOneToFive(t *testing.T) {
 	// Level 4 -> victory image 5.
 	m.Game.ForceBustForFixture(game.Opponent)
 	m.resolveLevelEnd()
-	if m.Modal != "victory" || m.Stage != 5 || m.Phase != "victory" {
+	if m.Modal != "" || m.Stage != 5 || m.Phase != "victory" {
 		t.Fatalf("victory: modal=%q stage=%d phase=%s", m.Modal, m.Stage, m.Phase)
 	}
 }
@@ -218,4 +222,198 @@ func TestRealHandOpponentBustAdvancesLevel(t *testing.T) {
 		return // a genuine opponent-bust advance was verified
 	}
 	t.Skip("no seed produced an opponent bust with the aggressive all-in human")
+}
+
+func TestVictoryExitResetsStageNoEarlyWinOnReplayOrCollectionSwitch(t *testing.T) {
+	m := New(Config{
+		Screen:               "select",
+		Character:            "chloe",
+		Stage:                1,
+		DisableSave:          true,
+		AdultContentAccepted: true,
+		DeterministicSeed:    13,
+	}, &Assets{})
+	m.Update(tea.WindowSizeMsg{Width: 104, Height: 88})
+
+	reachVictory := func() {
+		t.Helper()
+		for want := 1; want <= 4; want++ {
+			if m.Stage != want {
+				t.Fatalf("expected stage %d, got %d", want, m.Stage)
+			}
+			m.Game.ForceBustForFixture(game.Opponent)
+			m.resolveLevelEnd()
+			if want < 4 {
+				if m.Modal != "levelresult" {
+					t.Fatalf("stage %d: expected levelresult, got %q", want, m.Modal)
+				}
+				m.key("enter")
+			}
+		}
+		if m.Stage != 5 || m.Phase != "victory" || m.Modal != "" {
+			t.Fatalf("victory mismatch: stage=%d phase=%q modal=%q", m.Stage, m.Phase, m.Modal)
+		}
+	}
+
+	// Start Chloe from select -> intro -> game and reach Victory.
+	m.key("enter")
+	m.key("enter")
+	reachVictory()
+
+	// Path A: Leave Victory via Character selection ('c'), then immediately replay same character without moving cursor!
+	m.key("esc")
+	m.key("c")
+	if m.Screen != "select" || m.Stage != 1 || m.Phase != "new" || m.Game != nil {
+		t.Fatalf("after leaving victory to select: screen=%q stage=%d phase=%q game=%v", m.Screen, m.Stage, m.Phase, m.Game != nil)
+	}
+	m.key("enter") // select -> intro
+	m.key("enter") // intro -> game
+	if m.Screen != "game" || m.Stage != 1 {
+		t.Fatalf("replaying same character after victory started at stage %d (want 1)", m.Stage)
+	}
+	// First bust MUST advance 1 -> 2, NEVER jump straight to Victory!
+	m.Game.ForceBustForFixture(game.Opponent)
+	m.resolveLevelEnd()
+	if m.Modal != "levelresult" || m.LevelTransition.Kind != run.Advance || m.LevelTransition.NextLevel != 2 {
+		t.Fatalf("first bust on replay jumped to %+v modal=%q phase=%q", m.LevelTransition, m.Modal, m.Phase)
+	}
+
+	// Path B: Switch collection from stale Stage 5 and open Character 0 -> must start at Stage 1!
+	m.Stage = 5
+	m.Phase = "victory"
+	m.goScreen("collection")
+	m.key("right")
+	if m.Stage != 1 {
+		t.Fatalf("selectCollection did not reset Stage to 1 (got %d)", m.Stage)
+	}
+	m.Stage = 5 // even if Stage were somehow stale entering intro in non-dev play
+	m.key("enter")
+	m.key("enter") // select -> intro
+	m.key("enter") // intro -> game
+	if m.Screen != "game" || m.Stage != 1 {
+		t.Fatalf("starting from intro in non-dev play leaked stage %d (want 1)", m.Stage)
+	}
+}
+
+func TestVictoryScreenAllExitPathsHoverAndVisualIntegrity(t *testing.T) {
+	for _, size := range [][2]int{{104, 40}, {104, 88}} {
+		m := New(Config{
+			Screen:               "game",
+			Character:            "chloe",
+			Stage:                4,
+			DisableSave:          true,
+			AdultContentAccepted: true,
+			DeterministicSeed:    13,
+		}, &Assets{})
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m.runLostHands = 13
+		m.Game.ForceBustForFixture(game.Opponent)
+		m.resolveLevelEnd()
+		if m.Stage != 5 || m.Phase != "victory" || m.Modal != "" {
+			t.Fatalf("%dx%d: expected unobstructed victory, got stage=%d phase=%q modal=%q", size[0], size[1], m.Stage, m.Phase, m.Modal)
+		}
+
+		// Both header Menu and footer Esc/Space: Menu exist and open the victory modal.
+		cClosed := m.render()
+		var headerMenuHit, footerMenuHit Hit
+		for _, h := range cClosed.Hits {
+			if h.ID == "victory-menu" && h.Y == 0 {
+				headerMenuHit = h
+			}
+			if h.ID == "victory-menu" && h.Y == size[1]-1 {
+				footerMenuHit = h
+			}
+		}
+		if headerMenuHit.ID == "" || footerMenuHit.ID == "" {
+			t.Fatalf("%dx%d: missing header (%+v) or footer (%+v) victory-menu hit", size[0], size[1], headerMenuHit, footerMenuHit)
+		}
+		// Hover on victory-menu works.
+		m.mouseMotion(tea.Mouse{X: headerMenuHit.X + 1, Y: headerMenuHit.Y})
+		if m.HoverID != "victory-menu" {
+			t.Fatalf("%dx%d: victory-menu hover failed: %q", size[0], size[1], m.HoverID)
+		}
+		// Click header Menu opens victory modal.
+		m.mouse(tea.Mouse{X: headerMenuHit.X + 1, Y: headerMenuHit.Y, Button: tea.MouseLeft}, false)
+		if m.Modal != "victory" {
+			t.Fatalf("%dx%d: clicking header Menu did not open victory modal", size[0], size[1])
+		}
+
+		// Visual integrity: victoryRow gaps MUST carry t.Panel BG (no black bars!).
+		cOpen := m.render()
+		panelBG := cell.Hex(m.theme().Panel)
+		x0, y0, w, h := m.victoryModalRect()
+		for row := y0 + 2; row < y0+h-2; row++ {
+			for col := x0 + 2; col < x0+w-2; col++ {
+				cl := cOpen.Cells[row*cOpen.W+col]
+				if cl.Rune == ' ' && cl.BG == 0 {
+					t.Fatalf("%dx%d: black unstyled BG=0 gap cell inside victory modal at (%d,%d)", size[0], size[1], col, row)
+				}
+			}
+		}
+		_ = panelBG
+
+		// Hover works on all 3 victory modal buttons.
+		for _, id := range []string{"victory-close", "victory-playagain", "victory-characters"} {
+			bh := guiHit(t, m, id)
+			m.mouseMotion(tea.Mouse{X: bh.X + 1, Y: bh.Y})
+			if m.HoverID != id {
+				t.Fatalf("%dx%d: victory modal hover on %q failed (HoverID=%q)", size[0], size[1], id, m.HoverID)
+			}
+		}
+
+		// Space activates focused button (Close window -> modal closes).
+		m.key("space")
+		if m.Modal != "" {
+			t.Fatalf("%dx%d: Space on Close window did not close victory modal", size[0], size[1])
+		}
+		// Reopen with footer click, then press 'p' to reach Pause menu even from inside Victory modal!
+		m.mouse(tea.Mouse{X: footerMenuHit.X + 1, Y: footerMenuHit.Y, Button: tea.MouseLeft}, false)
+		if m.Modal != "victory" {
+			t.Fatalf("%dx%d: footer victory-menu click did not open modal", size[0], size[1])
+		}
+		m.key("p")
+		if m.Modal != "pause" {
+			t.Fatalf("%dx%d: pressing 'p' inside victory modal did not open pause modal (got %q)", size[0], size[1], m.Modal)
+		}
+		m.key("esc") // back to image 5
+
+		// Reopen via Space, move Down twice to Character selection, press Space -> returns to select with Stage=1!
+		m.key("space")
+		m.key("down")
+		m.key("down")
+		m.key("space")
+		if m.Screen != "select" || m.Modal != "" || m.Stage != 1 {
+			t.Fatalf("%dx%d: Down+Down+Space from victory failed: screen=%q modal=%q stage=%d", size[0], size[1], m.Screen, m.Modal, m.Stage)
+		}
+
+		// Also verify mouse click on Character selection leaves cleanly to select with Stage=1.
+		m.goScreen("game")
+		m.Stage = 5
+		m.Phase = "victory"
+		m.openModal("victory")
+		charHit := guiHit(t, m, "victory-characters")
+		m.mouse(tea.Mouse{X: charHit.X + 2, Y: charHit.Y, Button: tea.MouseLeft}, false)
+		if m.Screen != "select" || m.Modal != "" || m.Stage != 1 {
+			t.Fatalf("%dx%d: mouse click victory-characters failed: screen=%q modal=%q stage=%d", size[0], size[1], m.Screen, m.Modal, m.Stage)
+		}
+	}
+}
+
+func TestAmigaTableDisplaysStageProgressBadge(t *testing.T) {
+	for stage := 1; stage <= 4; stage++ {
+		m := New(Config{
+			Screen:               "game",
+			Character:            "chloe",
+			Stage:                stage,
+			DisableSave:          true,
+			AdultContentAccepted: true,
+			DeterministicSeed:    13,
+		}, &Assets{})
+		m.Update(tea.WindowSizeMsg{Width: 104, Height: 40})
+		plain := ansi.Strip(m.render().String())
+		want := "Stage " + string(rune('0'+stage)) + "/4"
+		if !strings.Contains(plain, want) {
+			t.Fatalf("stage %d: Amiga table missing %q badge", stage, want)
+		}
+	}
 }

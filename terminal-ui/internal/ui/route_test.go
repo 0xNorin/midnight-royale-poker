@@ -87,7 +87,7 @@ func playInputRun(t *testing.T, mouse bool, seed int64) {
 		t.Fatal(m.Modal)
 	}
 	pressNamed(m, tea.KeyEscape)
-	for step := 0; m.Modal != "victory"; step++ {
+	for step := 0; m.Phase != "victory"; step++ {
 		assertMatchSane(t, m)
 		if step > 300 || m.Notice != "" {
 			t.Fatalf("step %d level %d hand %d %s %s %s", step, m.Stage, m.Hand, m.Phase, m.Modal, m.Notice)
@@ -138,12 +138,14 @@ func playInputRun(t *testing.T, mouse bool, seed int64) {
 			confirm("action:0")
 		}
 	}
-	if seed != 13 || m.Stage != 5 || countSfx(sounds, sfx.TurnWin) != 3 || countSfx(sounds, sfx.Win) != 1 {
-		t.Fatal(m.Stage, *sounds)
+	if seed != 13 || m.Stage != 5 || m.Modal != "" || countSfx(sounds, sfx.TurnWin) != 3 || countSfx(sounds, sfx.Win) != 1 {
+		t.Fatal(m.Stage, m.Modal, *sounds)
 	}
 	if mouse {
+		clickButton("victory-menu")
 		clickButton("victory-characters")
 	} else {
+		pressNamed(m, tea.KeyEscape)
 		pressRune(m, 'c')
 	}
 	if m.Screen != "select" {

@@ -62,17 +62,24 @@ func TestVictoryScreenShowsYouWonHeadingAndImageFive(t *testing.T) {
 	}
 	m.Game.ForceBustForFixture(game.Opponent)
 	m.resolveLevelEnd()
+	if m.Stage != 5 || m.Phase != "victory" || m.Modal != "" {
+		t.Fatalf("victory should open image 5 unobstructed with modal closed: stage=%d phase=%s modal=%q", m.Stage, m.Phase, m.Modal)
+	}
 	view := m.View().Content
 	if !strings.Contains(view, "You won!") {
 		t.Fatal("victory screen missing 'You won!' heading")
 	}
-	// Closing the overlay keeps image 5 inspectable; the run never deals again.
-	m.Modal = ""
-	if m.Stage != 5 {
-		t.Fatal("victory screen should show image 5")
+	// Esc opens the victory dialog; Esc again dismisses it back to image 5.
+	press(m, "esc")
+	if m.Modal != "victory" {
+		t.Fatal("esc did not open victory actions")
+	}
+	press(m, "esc")
+	if m.Modal != "" {
+		t.Fatal("second esc did not close victory actions")
 	}
 	press(m, "space")
 	if m.Modal != "victory" {
-		t.Fatal("space did not reopen victory actions")
+		t.Fatal("space did not open victory actions")
 	}
 }

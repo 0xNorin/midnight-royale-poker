@@ -13,6 +13,7 @@ import (
 
 func main() {
 	src := flag.String("src", "assets/sound", "source directory containing .ogg files")
+	ambienceDir := flag.String("ambience-dir", "", "optional directory containing .opus ambience loop files")
 	out := flag.String("out", "bin/sound-pack", "destination directory for the versioned sound pack")
 	version := flag.String("version", "", "pack version (defaults to VERSION file)")
 	flag.Parse()
@@ -23,11 +24,11 @@ func main() {
 			ver = strings.TrimSpace(string(raw))
 		}
 	}
-	m, err := sshaudio.BuildSoundPack(*src, *out, ver)
+	m, err := sshaudio.BuildSoundPackWithAmbience(*src, *ambienceDir, *out, ver)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "packsound:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Built sound pack v%s in %s: %d SFX (%d B) + %d Music (%d B) = %d B (pack_hash=%s)\n",
-		m.Version, *out, len(m.SFX), m.TotalSFXBytes, len(m.Music), m.TotalMusicBytes, m.TotalBytes, m.PackHash[:12])
+	fmt.Printf("Built sound pack v%s in %s: %d SFX (%d B) + %d Music (%d B) + %d Ambience (%d B) = %d B initial (pack_hash=%s)\n",
+		m.Version, *out, len(m.SFX), m.TotalSFXBytes, len(m.Music), m.TotalMusicBytes, len(m.Ambience), m.TotalAmbienceBytes, m.TotalBytes, m.PackHash[:12])
 }

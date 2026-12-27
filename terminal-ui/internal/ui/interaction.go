@@ -36,7 +36,7 @@ func (m *Model) hoverEnabled() bool {
 	if !m.fitsMinimum() {
 		return false
 	}
-	if m.Modal == "pause" || m.Modal == "quit" || m.Modal == "quittomenu" || m.Modal == "profile" || m.Modal == "highscores" {
+	if m.Modal == "pause" || m.Modal == "victory" || m.Modal == "quit" || m.Modal == "quittomenu" || m.Modal == "profile" || m.Modal == "highscores" {
 		return true
 	}
 	if m.Modal != "" {
@@ -63,6 +63,8 @@ func (m *Model) hoverableHit(id string) bool {
 		return strings.HasPrefix(id, "hs:")
 	case m.Modal == "pause":
 		return isPauseItemID(id)
+	case m.Modal == "victory":
+		return id == "victory-close" || id == "victory-playagain" || id == "victory-characters" || id == "retry-save" || id == "discard-save"
 	case m.Modal == "quit":
 		return id == "quit-yes" || id == "quit-no"
 	case m.Modal == "quittomenu":
@@ -89,7 +91,7 @@ func isPauseItemID(id string) bool {
 }
 
 func isGameplayHoverID(id string) bool {
-	if id == "bet-plus" || id == "bet-minus" || id == "menu" {
+	if id == "bet-plus" || id == "bet-minus" || id == "menu" || id == "victory-menu" || id == "drawer" || id == "help" {
 		return true
 	}
 	return strings.HasPrefix(id, "action:")

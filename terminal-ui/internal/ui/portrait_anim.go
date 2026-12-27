@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	giggleChance   = 0.30
-	giggleCooldown = 45 * time.Second
+	giggleChance   = 0.55
+	giggleCooldown = 20 * time.Second
 )
 
 type portraitEffectKind uint8
@@ -436,16 +436,16 @@ func (m *Model) recordMajorCueSFX(name string) {
 	}
 }
 
-// maybePlayPortraitGiggle runs the single optional giggle draw on a picture's
-// first A -> B transition (stages 01-04 only). Blocked cues are dropped
-// permanently for the current picture without queuing or retrying.
+// maybePlayPortraitGiggle runs the optional giggle draw on a picture's calm
+// A -> B pose transitions (stages 01-04 only). Uses per-scene Studio tuning
+// (default 55% chance, 20s cooldown) and does not burn eligibility when
+// temporarily blocked by an active major SFX cue (deal/shuffle/win).
 func (m *Model) maybePlayPortraitGiggle(now time.Time) {
 	p := &m.portraitAnim
 	m.initGiggleIndex()
 	if p.giggleConsumed {
 		return
 	}
-	p.giggleConsumed = true
 
 	if m.Screen != "game" || m.Modal != "" || m.unfocused || m.Config.ReducedMotion || !m.fitsMinimum() {
 		return
@@ -457,14 +457,18 @@ func (m *Model) maybePlayPortraitGiggle(now time.Time) {
 		return
 	}
 	if m.majorCuePlaying(now) {
+		// Don't burn giggle eligibility while card-shuffle / turn-win is speaking!
 		return
 	}
-	if !p.lastGiggleAt.IsZero() && now.Sub(p.lastGiggleAt) < giggleCooldown {
+
+	chance, cooldown := m.sceneGiggleConfig()
+	p.giggleConsumed = true
+	if !p.lastGiggleAt.IsZero() && now.Sub(p.lastGiggleAt) < cooldown {
 		return
 	}
 
 	rng := m.portraitRNG()
-	if rng.Float64() >= giggleChance {
+	if rng.Float64() >= chance {
 		return
 	}
 

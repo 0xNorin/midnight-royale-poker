@@ -346,8 +346,14 @@ func (r *Receiver) StreamEvents(ctx context.Context) error {
 
 // DeliverEvent applies sequence deduplication and forwards valid events to Sink.
 func (r *Receiver) DeliverEvent(ev Event) bool {
-	if ev.ID != "" && !AllowedID(ev.ID) {
-		return false
+	if ev.ID != "" {
+		if ev.Type == "ambience_play" || ev.Type == "ambience_stop" {
+			if !AllowedAmbienceID(ev.ID) {
+				return false
+			}
+		} else if !AllowedID(ev.ID) {
+			return false
+		}
 	}
 	r.mu.Lock()
 	if ev.Seq > 0 && ev.Seq <= r.lastSeq && ev.Type != "sync" && ev.Type != "revoke" {

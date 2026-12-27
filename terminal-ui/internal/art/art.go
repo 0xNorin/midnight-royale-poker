@@ -65,6 +65,17 @@ func (a *Art) At(x, y int) cell.Cell {
 	return row[x]
 }
 
+// PixelRGB returns the unpacked 24-bit RGB colour of pixel (x, y) on the
+// Width x (2*Height) pixel grid. Concurrent read-only safe after Load().
+func (a *Art) PixelRGB(x, y int) (r, g, b byte, ok bool) {
+	a.Load()
+	if a.pixels == nil || x < 0 || x >= a.Width || y < 0 || y >= a.Height*2 {
+		return 0, 0, 0, false
+	}
+	o := (y*a.Width + x) * 3
+	return a.pixels[o], a.pixels[o+1], a.pixels[o+2], true
+}
+
 // Parse reads a picture from text with SGR colours, one line per row; every row
 // sets its own colours. Lines at
 // the end that contain only styling are ignored.

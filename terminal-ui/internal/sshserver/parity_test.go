@@ -275,7 +275,7 @@ func TestParitySeededGameplayAndEvents(t *testing.T) {
 			}
 
 			stepModel := func(m *ui.Model) (done bool) {
-				if m.Modal == "victory" {
+				if m.Phase == "victory" {
 					return true
 				}
 				var cmd tea.Cmd
@@ -325,7 +325,7 @@ func TestParitySeededGameplayAndEvents(t *testing.T) {
 					}
 				}
 
-				if desk.Modal == "victory" || (seed == 836 && desk.Hand == 3 && desk.Game.Phase() == game.HandResult && desk.Showdown != nil) {
+				if desk.Phase == "victory" || (seed == 836 && desk.Hand == 3 && desk.Game.Phase() == game.HandResult && desk.Showdown != nil) {
 					break
 				}
 				dDone := stepModel(desk)
