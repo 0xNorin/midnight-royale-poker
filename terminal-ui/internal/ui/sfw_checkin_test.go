@@ -329,7 +329,7 @@ func TestSFWMaskingPostAnimationFallbacksGalleryColorProfilesAndImmutability(t *
 		rawBefore[key] = b
 	}
 
-	// 1. Verify ALL 37 masked scenes paint explicit OpaqueBlack over every masked pixel
+	// 1. Verify ALL 36 masked stage-05 scenes paint explicit OpaqueBlack over every masked pixel
 	// across gameplay (with scrolls), Gallery detail, and drawer open/closed.
 	mSFW := New(Config{Screen: "game", Demo: true, ReducedMotion: true, DisableSave: true, AdultContentAccepted: true}, a.Clone())
 	mSFW.resize(104, 40)
@@ -373,8 +373,8 @@ func TestSFWMaskingPostAnimationFallbacksGalleryColorProfilesAndImmutability(t *
 			}
 		}
 	}
-	if checkedMasked != 37 {
-		t.Fatalf("checked %d masked scenes, want 37", checkedMasked)
+	if checkedMasked != 36 {
+		t.Fatalf("checked %d masked scenes, want 36", checkedMasked)
 	}
 
 	// Gallery detail view also enforces masks AND safe fallback!
@@ -660,7 +660,7 @@ func TestIdenticalGameplayScoringUnlocksAndOldSaveInSFWAndNSFW(t *testing.T) {
 	_ = (*art.Art)(nil)
 }
 
-func TestSFWAll34ApprovedStage04OriginalsAnimationsAndStageProgression(t *testing.T) {
+func TestSFWAll36ApprovedStage04OriginalsAnimationsAndStageProgression(t *testing.T) {
 	a := realAssets(t)
 	pol := sfw.DefaultPolicy()
 
@@ -680,12 +680,6 @@ func TestSFWAll34ApprovedStage04OriginalsAnimationsAndStageProgression(t *testin
 	for _, ch := range ShippedCharacters() {
 		key04 := artKey(ch.ID, 4)
 		dec := pol.Resolve(a.ArtPackSHA256, ch.ID, 4, sfw.ModeSFW)
-		if ch.ID == "amy" || ch.ID == "sophie" {
-			if dec.Kind != sfw.DecisionRenderMasked || dec.DisplayStage != 4 {
-				t.Fatalf("%s must remain masked: %+v", key04, dec)
-			}
-			continue
-		}
 		if dec.Kind != sfw.DecisionRenderClear || dec.DisplayStage != 4 || dec.Status != sfw.StatusReviewedClear {
 			t.Fatalf("%s must resolve to StatusReviewedClear stage 4: %+v", key04, dec)
 		}
@@ -746,14 +740,14 @@ func TestSFWAll34ApprovedStage04OriginalsAnimationsAndStageProgression(t *testin
 		}
 	}
 
-	if clearStage04 != 34 {
-		t.Fatalf("verified %d clear stage 04 scenes, want 34", clearStage04)
+	if clearStage04 != 36 {
+		t.Fatalf("verified %d clear stage 04 scenes, want 36", clearStage04)
 	}
-	if totalAnimFrames != 34*poseanim.PortraitFrames {
-		t.Fatalf("rendered %d stage 04 animation frames, want %d", totalAnimFrames, 34*poseanim.PortraitFrames)
+	if totalAnimFrames != 36*poseanim.PortraitFrames {
+		t.Fatalf("rendered %d stage 04 animation frames, want %d", totalAnimFrames, 36*poseanim.PortraitFrames)
 	}
 
-	// 4. Verify 03 -> 04 -> 05 stage progression and animation switch in SFW mode (sora03 lamp -> sora04 ice -> sora05 final+masked).
+	// 4. Verify 03 -> 04 -> 05 stage progression and animation switch in SFW mode (sora03 ice -> sora04 water -> sora05 final+masked).
 	mProg := New(Config{Screen: "game", Demo: true, ReducedMotion: false, DisableSave: true, AdultContentAccepted: true}, a.Clone())
 	mProg.resize(104, 40)
 	mProg.DrawerOpen = false
@@ -767,8 +761,8 @@ func TestSFWAll34ApprovedStage04OriginalsAnimationsAndStageProgression(t *testin
 		wantMod poseanim.Mode
 		wantAmb string
 	}{
-		{3, "sora03", poseanim.ModePortrait, "lamp"},
-		{4, "sora04", poseanim.ModePortrait, "ice"},
+		{3, "sora03", poseanim.ModePortrait, "ice"},
+		{4, "sora04", poseanim.ModePortrait, "water"},
 		{5, "sora05", poseanim.ModeFinal, ""},
 	} {
 		mProg.Stage = step.stage

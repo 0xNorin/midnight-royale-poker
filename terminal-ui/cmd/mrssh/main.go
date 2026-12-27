@@ -55,7 +55,7 @@ func resolveVersion() string {
 			return v
 		}
 	}
-	return "2.5.0"
+	return "3.0.0"
 }
 
 func run(args []string) error {

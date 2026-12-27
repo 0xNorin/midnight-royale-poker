@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.0.0-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
@@ -145,10 +145,11 @@ The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 o
 larger is recommended. A smaller window shows a resize hint instead of the table.
 Press `F1` (or `?`) at any time for the full control and rules reference.
 
-> **Version note:** **2.5.0** introduces the offline-first desktop default and
-> SFW-by-default Check-in screen (earlier **2.4.0** releases predate those
-> changes). If you download a different version from GitHub Releases, replace
-> `2.5.0` in the commands below with that version number.
+> **Version note:** **3.0.0** rebuilds all 180 character scenes, 36 selector
+> faces, 180 portrait animations and SFW masks in crisp retro pixel art (on top
+> of **2.5.0**'s offline-first desktop default and SFW-by-default Check-in). If
+> you download a different version from GitHub Releases, replace `3.0.0` in the
+> commands below with that version number.
 
 ### Option 1 — Play over SSH (no download)
 
@@ -181,7 +182,7 @@ Download the desktop ZIP for your operating system and CPU architecture — plus
 the `SHA256SUMS` file — from
 **[GitHub Releases (latest)](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `2.5.0`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.0.0`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64 / Intel / AMD) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -200,7 +201,7 @@ the `SHA256SUMS` file — from
   server archive.
 
 Place the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-SHA-256 checksum **before** unpacking, then extract and start. Replace `2.5.0`
+SHA-256 checksum **before** unpacking, then extract and start. Replace `3.0.0`
 with the version you downloaded if you choose a different release.
 
 #### Linux (x86_64 or ARM64)
@@ -208,7 +209,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="2.5.0"
+  VER="3.0.0"
   TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -227,7 +228,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="2.5.0"
+  VER="3.0.0"
   TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -249,7 +250,7 @@ for the verified binary after checking `SHA256SUMS`.)*
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $ver = '2.5.0'
+    $ver = '3.0.0'
     $pkg = "midnight-royale-$ver-windows-amd64"
     $zip = "$pkg.zip"
     if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

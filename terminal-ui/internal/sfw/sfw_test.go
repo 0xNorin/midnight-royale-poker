@@ -43,8 +43,8 @@ func TestDefaultPolicyCoversAll180ScenesAndMatchesArtPack(t *testing.T) {
 			t.Fatalf("%s has unknown status %v", key, entry.Status)
 		}
 	}
-	if clearCount != 143 || maskedCount != 37 || unrevCount != 0 || rectCount != 66 || totalArea != 19619 {
-		t.Fatalf("counts: clear=%d masked=%d unrev=%d rects=%d area=%d, want 143/37/0/66/19619",
+	if clearCount != 144 || maskedCount != 36 || unrevCount != 0 || rectCount != 72 || totalArea != 35774 {
+		t.Fatalf("counts: clear=%d masked=%d unrev=%d rects=%d area=%d, want 144/36/0/72/35774",
 			clearCount, maskedCount, unrevCount, rectCount, totalArea)
 	}
 }
@@ -69,18 +69,15 @@ func TestPolicyResolveFailClosedAndFallbacks(t *testing.T) {
 		t.Fatalf("amy05 NSFW = %+v, want clear unmodified", decNSFW)
 	}
 
-	// 3. Author-confirmed clear stage 05 (leila05) and all 34 author-approved
-	// stage 04 scenes resolve to clear stage 04/05, while amy04/sophie04 stay masked.
-	if d := p.Resolve(hash, "leila", 5, ModeSFW); d.Kind != DecisionRenderClear || d.DisplayStage != 5 {
-		t.Fatalf("leila05 SFW = %+v, want clear", d)
+	// 3. All 36 stage-05 scenes are masked in SFW (including leila05) and all 36
+	// stage-04 scenes are author-approved clear (including amy04, sophie04, ruby04).
+	if d := p.Resolve(hash, "leila", 5, ModeSFW); d.Kind != DecisionRenderMasked || d.DisplayStage != 5 || len(d.Rects) != 2 {
+		t.Fatalf("leila05 SFW = %+v, want masked with 2 rects", d)
 	}
-	for _, masked04 := range []string{"amy", "sophie"} {
-		if d := p.Resolve(hash, masked04, 4, ModeSFW); d.Kind != DecisionRenderMasked || d.DisplayStage != 4 {
-			t.Fatalf("%s04 SFW = %+v, want masked stage 4", masked04, d)
+	for _, clear04 := range []string{"amy", "sophie", "ruby"} {
+		if d := p.Resolve(hash, clear04, 4, ModeSFW); d.Kind != DecisionRenderClear || d.DisplayStage != 4 || d.Status != StatusReviewedClear {
+			t.Fatalf("%s04 SFW = %+v, want clear stage 4", clear04, d)
 		}
-	}
-	if d := p.Resolve(hash, "ruby", 4, ModeSFW); d.Kind != DecisionRenderClear || d.DisplayStage != 4 || d.Status != StatusReviewedClear {
-		t.Fatalf("ruby04 SFW = %+v, want clear stage 4", d)
 	}
 
 	// 4. Separate copied policy with a synthetically unreviewed stage 04 falls back

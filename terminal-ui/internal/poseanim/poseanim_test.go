@@ -35,8 +35,8 @@ func TestPackAll180Keys(t *testing.T) {
 			t.Fatalf("missing collection format %s", col)
 		}
 		pf, ff := f.Portrait, f.Final
-		if pf.PauseMinMs != 3000 || pf.PauseMaxMs != 10000 || pf.LightProbability != 0.55 ||
-			pf.MaxConsecutive != 2 || pf.PoseStepMs != 90 || pf.LightStepMs != 135 ||
+		if pf.PauseMinMs != 2200 || pf.PauseMaxMs != 5600 || pf.LightProbability != 0.68 ||
+			pf.MaxConsecutive != 3 || pf.PoseStepMs != 90 || pf.LightStepMs != 135 ||
 			pf.OptionalGiggleOnTransition != 0 {
 			t.Fatalf("%s: unexpected portrait format: %+v", col, pf)
 		}

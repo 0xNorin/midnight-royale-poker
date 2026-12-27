@@ -1,4 +1,4 @@
-# Midnight Royale 2.5.0
+# Midnight Royale 3.0.0
 
 A heads-up five-card draw poker game for the terminal. Free, open source under
 the MIT license, offline-first by default with optional Save Code sync across
@@ -87,10 +87,11 @@ recommended.
 
 ## Install and run
 
-> **Version note:** **2.5.0** introduces the offline-first desktop default and
-> SFW-by-default Check-in screen (earlier **2.4.0** builds predate those
-> changes). If you download a different version from GitHub Releases, replace
-> `2.5.0` in the commands below with that version number.
+> **Version note:** **3.0.0** rebuilds all 180 character scenes, 36 selector
+> faces, 180 portrait animations and SFW masks in crisp retro pixel art (on top
+> of **2.5.0**'s offline-first desktop default and SFW-by-default Check-in). If
+> you download a different version from GitHub Releases, replace `3.0.0` in the
+> commands below with that version number.
 
 ### Play over SSH (no download)
 
@@ -121,7 +122,7 @@ byte size, and unpack the versioned folder automatically:
 Download the matching desktop ZIP and `SHA256SUMS` from
 **[https://github.com/0xNorin/midnight-royale-poker/releases/latest](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `2.5.0`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.0.0`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -138,14 +139,14 @@ Download the matching desktop ZIP and `SHA256SUMS` from
   own Wish SSH server (`mrssh` + verified `sound-pack` + `SSH.md`).
 
 Keep the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-checksum **before** unpacking, and replace `2.5.0` with the version you
+checksum **before** unpacking, and replace `3.0.0` with the version you
 downloaded if you choose a different release.
 
 - **Linux (x86_64 or ARM64):**
   ```sh
   (
     set -eu
-    VER="2.5.0"
+    VER="3.0.0"
     TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -162,7 +163,7 @@ downloaded if you choose a different release.
   ```sh
   (
     set -eu
-    VER="2.5.0"
+    VER="3.0.0"
     TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -181,7 +182,7 @@ downloaded if you choose a different release.
   ```powershell
   & {
       $ErrorActionPreference = 'Stop'
-      $ver = '2.5.0'
+      $ver = '3.0.0'
       $pkg = "midnight-royale-$ver-windows-amd64"
       $zip = "$pkg.zip"
       if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

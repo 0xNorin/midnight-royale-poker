@@ -168,17 +168,18 @@ func TestPortraitAnimAll180KeysAndFallback(t *testing.T) {
 }
 
 func TestPortraitAnimHeldPosesLightRestorationAndHalfBlockPreservation(t *testing.T) {
-	// Test across all three collections including water, ice, and Lucía.
+	// Test across all three collections including sun, lamp, water, ice, fire, and Lucía.
 	cases := []struct {
 		col    CollectionID
 		charID string
 		stage  int
 		wantAm string
 	}{
-		{CollectionGrandRivieraHotel, "amy", 1, "lamp"},
-		{CollectionAzurePalmsResort, "amber", 2, "water"},
-		{CollectionStarlightLodge, "sora", 4, "ice"},
-		{CollectionStarlightLodge, "lucia", 2, "lamp"},
+		{CollectionGrandRivieraHotel, "amy", 1, "sun"},
+		{CollectionAzurePalmsResort, "amber", 2, "lamp"},
+		{CollectionStarlightLodge, "sora", 4, "water"},
+		{CollectionStarlightLodge, "lucia", 2, "ice"},
+		{CollectionStarlightLodge, "amara", 2, "fire"},
 	}
 
 	for _, tc := range cases {
@@ -332,14 +333,15 @@ func TestPortraitAnimStreakForcingAndOverdueFrameSkip(t *testing.T) {
 	m.DrawerOpen = false
 	m.Reveal = 0
 	m.SoundEffects = false
-	// Always roll < 0.55 (wants light every time): after 2 lights, 3rd MUST be forced to pose!
+	// Always roll < 0.68 (wants light every time): after 3 lights, 4th MUST be forced to pose!
+	// Then roll >= 0.68 three times: after 3 poses total, 7th MUST be forced to light!
 	m.setPortraitRNG(&scriptedPortraitRNG{
-		floats: []float64{0.10, 0.10, 0.10, 0.90, 0.90, 0.90},
+		floats: []float64{0.10, 0.10, 0.10, 0.10, 0.90, 0.90, 0.90},
 	})
 	_ = m.portraitAnimCommand()
 
 	var kinds []portraitEffectKind
-	for range 6 {
+	for range 7 {
 		*now = now.Add(5 * time.Second)
 		if _, ok := firePortraitTick(m); !ok {
 			t.Fatal("expected effect start")
@@ -357,8 +359,9 @@ func TestPortraitAnimStreakForcingAndOverdueFrameSkip(t *testing.T) {
 		}
 	}
 	want := []portraitEffectKind{
-		portraitEffectLight, portraitEffectLight, portraitEffectPose,
-		portraitEffectPose, portraitEffectLight, portraitEffectPose,
+		portraitEffectLight, portraitEffectLight, portraitEffectLight,
+		portraitEffectPose, portraitEffectPose, portraitEffectPose,
+		portraitEffectLight,
 	}
 	if !slices.Equal(kinds, want) {
 		t.Fatalf("effect sequence = %v, want %v", kinds, want)
@@ -424,8 +427,9 @@ func TestFinalStage05BlinkCadenceAndVictoryUI(t *testing.T) {
 		t.Fatal("dismissing victory modal did not start stage 05 blinking")
 	}
 
-	// - imani05 eyes (cellY=5..8 -> screen rows 7..10) sit ABOVE victoryModal at 104x40 -> blinks while modal is open!
-	mVis, _ := portraitTestModel(t, CollectionStarlightLodge, "imani", 5)
+	// - amy05 eyes (cellY=13..15 -> screen rows 15..17) sit ABOVE victoryModal at 141x52 -> blinks while modal is open!
+	mVis, _ := portraitTestModel(t, CollectionGrandRivieraHotel, "amy", 5)
+	mVis.resize(141, 52)
 	mVis.openModal("victory")
 	if cmd := mVis.portraitAnimCommand(); cmd == nil {
 		t.Fatal("visible stage 05 eyes above victory modal were wrongly suppressed")
