@@ -82,7 +82,7 @@
 100x35/demo/tie/ascii=true 94766d1d0925f26d116f7555
 100x35/demo/match/ascii=false d73650700cacb347e795e2e1
 100x35/demo/match/ascii=true b38e54e8413ed406bbd260ff
-100x35/demo/victory/ascii=false e33e84678102c17412db6e89
+100x35/demo/victory/ascii=false 6d3c4bdac40a21f415ce7464
 100x35/demo/victory/ascii=true 9172843657993cdd0bd6dbdd
 100x35/ascii/select 3edc3650bf729b54d968a825
 100x35/adult-content 75d71ecad8e517944789a762
@@ -170,7 +170,7 @@
 104x40/demo/tie/ascii=true 3c174261adc8fe7d1776b245
 104x40/demo/match/ascii=false 06eacaa70d8b6aa52eabe9c7
 104x40/demo/match/ascii=true beb9ebd7f1da345e1a7f0729
-104x40/demo/victory/ascii=false bf537797f0d0b0afefce0529
+104x40/demo/victory/ascii=false 784357db7cf39bef8b2f9994
 104x40/demo/victory/ascii=true 7528e26c6bb62670a342f11c
 104x40/ascii/select dfdfafd557cf4b303dbdea73
 104x40/adult-content dda91e1195b644ab485eb250
@@ -258,7 +258,7 @@
 141x52/demo/tie/ascii=true 67368e6a53876eecddc1029f
 141x52/demo/match/ascii=false 1a022435f7c60be2d14f2d77
 141x52/demo/match/ascii=true 967908936ab672821d22a5a9
-141x52/demo/victory/ascii=false c86eba93053edbc782cb4ade
+141x52/demo/victory/ascii=false 4867bf596e225e09d67512bf
 141x52/demo/victory/ascii=true 6daf17a3595f6f776f4290b4
 141x52/ascii/select 7e03ca6b180a0d2aa27bb183
 141x52/adult-content 8fcdc54535728bbd32df5b3f
@@ -359,12 +359,12 @@ play/082-p4 b591dfaa13bfae3c1a96689b
 play/083-reveal-pause b591dfaa13bfae3c1a96689b
 play/084-showdown 5c0665f0b6f01352a26c5116
 play/085-showdown-mine a8d40680ab3c5e7a1b3bf37e
-play/086-p6 fa2b1341c9624d001d35b254
-play/087-cleared 758be8b2632278077c21f5fe
+play/086-p6 b69da65932f89c221bf1cffc
+play/087-cleared d12448f3a95f14b9e69c8426
 play/088-next-level dc80095182fddf3f47a15dd3
-play/089-cleared fcf45be43ddbb5d7e553fa8a
+play/089-cleared 5261f32402b9657743d95661
 play/090-next-level 04ce95a4de91fe0979fd3312
-play/091-cleared a618fe55e4e91203aa74dd98
+play/091-cleared 46f539c5e22527c0902b21d8
 play/092-next-level 6e179802ee88209bb933e1b8
-play/093-cleared 61f4cfd203cc387b2055bf14
-play/094-next-level 61f4cfd203cc387b2055bf14
+play/093-cleared edc3ef5cdcd38616fba9b2f4
+play/094-next-level edc3ef5cdcd38616fba9b2f4

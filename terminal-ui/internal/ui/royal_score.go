@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"midnight-royale/internal/cell"
 	"midnight-royale/internal/run"
 )
 
@@ -152,14 +153,26 @@ func (m *Model) victoryPlaque(c *Canvas, t Theme) {
 	value := num(m.thisRunScore)
 	inner := max(ansi.StringWidth(label), ansi.StringWidth(value))
 	const pad = 2
-	x, y, w, _ := m.victoryPlaqueRect()
-	horiz := m.sym("─", "-")
-	top := m.sym("╭", "+") + strings.Repeat(horiz, w-2) + m.sym("╮", "+")
-	bot := m.sym("╰", "+") + strings.Repeat(horiz, w-2) + m.sym("╯", "+")
-	c.put(x, y, paint(top, t.Accent, t.BG, false))
-	c.put(x, y+1, m.victoryPlaqueRow(label, inner, pad, t, false))
-	c.put(x, y+2, m.victoryPlaqueRow(value, inner, pad, t, true))
-	c.put(x, y+3, paint(bot, t.Accent, t.BG, false))
+	x, y, w, h := m.victoryPlaqueRect()
+	if m.Config.ASCII {
+		horiz := "-"
+		top := "+" + strings.Repeat(horiz, w-2) + "+"
+		bot := "+" + strings.Repeat(horiz, w-2) + "+"
+		c.put(x, y, paint(top, t.Accent, t.BG, false))
+		c.put(x, y+1, m.victoryPlaqueRow(label, inner, pad, t, false))
+		c.put(x, y+2, m.victoryPlaqueRow(value, inner, pad, t, true))
+		c.put(x, y+3, paint(bot, t.Accent, t.BG, false))
+		return
+	}
+	const plaqueBG = "#161426"
+	c.drawStilAFrame(x, y, w, h, amigaFrameOpts{
+		Accent:     cell.Hex(t.Accent),
+		FillBG:     cell.Hex(plaqueBG),
+		HasFill:    true,
+		DropShadow: true,
+	})
+	c.putStyled(x+(w-cell.PlainWidth(label))/2, y+1, label, t.Muted, plaqueBG, false)
+	c.putStyled(x+(w-cell.PlainWidth(value))/2, y+2, value, "#FFF2BC", plaqueBG, true)
 }
 
 // victoryPlaqueRow composes one nameplate line for the victory plaque: accent
@@ -179,29 +192,19 @@ func (m *Model) victoryPlaqueRow(s string, inner, pad int, t Theme, bold bool) s
 }
 
 func (m *Model) victoryModalRect() (x, y, w, h int) {
-	w = min(80, m.W-4)
-	rowCount := 8 // header (3) + this run + best + total + blank + deductions
-	if m.runNewBest {
-		rowCount++
-	}
-	if m.runCompletedCollection {
-		rowCount += 2
-	}
-	if m.HasPendingMilestoneSave() {
-		rowCount += 2
-	}
-	items := m.victoryItems()
-	h = 2 + 1 + rowCount + 1 + len(items) + 1
-	x, y = (m.W-w)/2, (m.H-h)/2
-	return x, y, w, h
+	return m.victoryModalLayout()
 }
 
 // victoryModal renders the victory dialog with the run's Royal Score, the
 // character's best, and the collection total. It keeps the three existing
 // choices (Close window, Play again, Character selection).
 func (m *Model) victoryModal(c *Canvas, t Theme) {
+	if !m.Config.ASCII {
+		m.renderAmigaVictoryModal(c, t)
+		return
+	}
 	const padding = 2
-	w := min(80, m.W-4)
+	w := min(76, m.W-4)
 	inner := w - 2 - 2*padding
 	pt := t
 	pt.BG = t.Panel

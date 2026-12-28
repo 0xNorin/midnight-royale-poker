@@ -1,4 +1,4 @@
-# Midnight Royale 3.1.2
+# Midnight Royale 3.1.3
 
 A heads-up five-card draw poker game for the terminal. Free, open source under
 the MIT license, offline-first by default with optional Profile ID sync across
@@ -90,14 +90,14 @@ recommended.
 
 ## Install and run
 
-> **Version note:** **3.1.2** restricts the public Hall of Fame to **SSH
-> Verified only** runs (`runs.source = 'ssh'`), adds 90-second server-side run
-> pacing to guard against rapid automated score updates, adds the Bayer
-> wallpaper backdrop to the Settings screen, and refreshes the SSH lobby and
-> Browser audio screen with the mahogany/brass Amiga frame, Bayer wallpaper,
-> larger two-row colored keycap buttons, and a clickable OSC 8 **Ctrl+Click Open
-> Browser** button. If you download a different version from GitHub Releases,
-> replace `3.1.2` in the commands below with that version number.
+> **Version note:** **3.1.3** refreshes the gameplay outcome modals
+> (`LEVEL CLEARED`, `HAND LOST`, `TRY AGAIN`, and Stage 5 `You won!`) in a
+> compact, centered Amiga / Deluxe Paint style with riveted mahogany/brass
+> rails, subtle Bayer velvet interiors, beveled 4-suit pixel crests, a 4-stage
+> progression bar, a 16-bit Royal Gold Crown on victory, centered two-row
+> Arcade Keycaps, and a matching beveled Royal Score plaque. If you download a
+> different version from GitHub Releases, replace `3.1.3` in the commands below
+> with that version number.
 
 ### Play over SSH (no download)
 
@@ -130,7 +130,7 @@ byte size, and unpack the versioned folder automatically:
 Download the matching desktop ZIP and `SHA256SUMS` from
 **[https://github.com/0xNorin/midnight-royale-poker/releases/latest](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.2`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.3`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -147,14 +147,14 @@ Download the matching desktop ZIP and `SHA256SUMS` from
   own Wish SSH server (`mrssh` + verified `sound-pack` + `SSH.md`).
 
 Keep the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-checksum **before** unpacking, and replace `3.1.2` with the version you
+checksum **before** unpacking, and replace `3.1.3` with the version you
 downloaded if you choose a different release.
 
 - **Linux (x86_64 or ARM64):**
   ```sh
   (
     set -eu
-    VER="3.1.2"
+    VER="3.1.3"
     TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -171,7 +171,7 @@ downloaded if you choose a different release.
   ```sh
   (
     set -eu
-    VER="3.1.2"
+    VER="3.1.3"
     TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -190,7 +190,7 @@ downloaded if you choose a different release.
   ```powershell
   & {
       $ErrorActionPreference = 'Stop'
-      $ver = '3.1.2'
+      $ver = '3.1.3'
       $pkg = "midnight-royale-$ver-windows-amd64"
       $zip = "$pkg.zip"
       if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

@@ -150,6 +150,10 @@ func (m *Model) modal(c *Canvas, t Theme) {
 		m.victoryModal(c, t)
 		return
 	}
+	if m.Modal == "levelresult" {
+		m.levelResultModal(c, t)
+		return
+	}
 	if m.Modal == "quit" {
 		m.quitModal(c, t)
 		return
@@ -181,27 +185,13 @@ func (m *Model) modal(c *Canvas, t Theme) {
 	pt := t
 	pt.BG = t.Panel
 	title, body := "", ""
-	switch m.Modal {
-	case "levelresult":
-		title, body = m.levelTransitionText()
-	case "developer":
+	if m.Modal == "developer" {
 		title = "DEVELOPMENT INSPECTOR / DETERMINISTIC FIXTURES"
 		body = fmt.Sprintf("Theme: %s   Screen: %s   Character: %s\nPhase: %s   Level: %d/5\nTerminal: %d x %d   Portrait: 96 x 72   Scroll: %d\n\nF3  Cycle screen\nF4  Cycle hand state\nF5  Next character\nF6  Next image\nF7  Force opponent bust\nF8  Force player bust\nF9  Jump to level 4\n\nEsc closes this inspector. Launch with --dev for visible shortcuts.", t.Name, m.Screen, m.character().Name, m.Phase, m.Stage, m.W, m.H, m.Scroll)
 	}
 	c.putStyled(x+3, y+2, title, t.Accent, t.Panel, true)
 	c.putStyled(x+3, y+4, body, t.Text, t.Panel, false)
-	switch m.Modal {
-	case "levelresult":
-		if m.HasPendingMilestoneSave() {
-			c.putStyled(x+3, y+h-4, "Not saved · Retry before starting the next level.", t.Bad, t.Panel, true)
-			c.button(x+3, y+h-2, "Retry save", "retry-save", m.ModalFocus == 0, pt)
-			c.button(x+18, y+h-2, "Continue anyway", "discard-save", m.ModalFocus == 1, pt)
-		} else {
-			c.button(x+3, y+h-2, "Continue", "level-continue", true, pt)
-		}
-	default:
-		c.button(x+w-10, y+h-2, "Close", "close", true, pt)
-	}
+	c.button(x+w-10, y+h-2, "Close", "close", true, pt)
 }
 
 // pauseModal sizes the actual border box from ANSI-aware wrapped content.

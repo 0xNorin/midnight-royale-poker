@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-3.1.2-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.1.3-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
@@ -142,14 +142,14 @@ The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 o
 larger is recommended. A smaller window shows a resize hint instead of the table.
 Press `F1` (or `?`) at any time for the full control and rules reference.
 
-> **Version note:** **3.1.2** restricts the public Hall of Fame to **SSH
-> Verified only** runs (`runs.source = 'ssh'`), adds 90-second server-side run
-> pacing against rapid automated score updates, adds the Bayer wallpaper
-> backdrop to Settings, and refreshes the SSH lobby and Browser audio screens
-> with the mahogany/brass Amiga frame, Bayer wallpaper, larger emerald/gold
-> Arcade Keycaps, and a clickable OSC 8 **Ctrl+Click Open Browser** button. If
-> you download a different version from GitHub Releases, replace `3.1.2` in the
-> commands below with that version number.
+> **Version note:** **3.1.3** refreshes the gameplay outcome modals
+> (`LEVEL CLEARED`, `HAND LOST`, `TRY AGAIN`, and Stage 5 `You won!`) in a
+> compact, centered Amiga / Deluxe Paint style with riveted mahogany/brass
+> rails, subtle Bayer velvet interiors, beveled 4-suit pixel crests, a 4-stage
+> progression bar, a 16-bit Royal Gold Crown on victory, centered two-row
+> Arcade Keycaps, and a matching beveled Royal Score plaque. If you download a
+> different version from GitHub Releases, replace `3.1.3` in the commands below
+> with that version number.
 
 ### Option 1 — Play over SSH (no download)
 
@@ -184,7 +184,7 @@ Download the desktop ZIP for your operating system and CPU architecture — plus
 the `SHA256SUMS` file — from
 **[GitHub Releases (latest)](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.2`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.3`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64 / Intel / AMD) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -203,7 +203,7 @@ the `SHA256SUMS` file — from
   server archive.
 
 Place the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-SHA-256 checksum **before** unpacking, then extract and start. Replace `3.1.2`
+SHA-256 checksum **before** unpacking, then extract and start. Replace `3.1.3`
 with the version you downloaded if you choose a different release.
 
 #### Linux (x86_64 or ARM64)
@@ -211,7 +211,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.1.2"
+  VER="3.1.3"
   TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -230,7 +230,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.1.2"
+  VER="3.1.3"
   TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -252,7 +252,7 @@ for the verified binary after checking `SHA256SUMS`.)*
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $ver = '3.1.2'
+    $ver = '3.1.3'
     $pkg = "midnight-royale-$ver-windows-amd64"
     $zip = "$pkg.zip"
     if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

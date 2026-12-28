@@ -986,7 +986,8 @@ func TestDirectTermVictoryNavigationAndExitInRealPTY(t *testing.T) {
 
 	// Second PTY pass: verify SGR mouse clicks on top header "Menu" AND "Character selection"
 	// (startBinaryInPTY uses 104x40; header Menu is centered at col ~52, row 1;
-	// victoryModal w=80, h=16 -> x=12, y=12, contentX=15, ry=14, buttonY=23 -> Character selection at 0-based (15,25) = 1-based (col=20, row=26)).
+	// Amiga victoryModal w=72, h=19 -> x=16, y=10, 2-row Arcade Keycaps at y=26..27 ->
+	// Character selection spans 0-based x=54..83, y=26..27 = 1-based center (col=70, row=27)).
 	p2 := startBinaryInPTY(t, bin,
 		[]string{"--offline", "--no-save", "--screen", "game", "--character", "chloe", "--stage", "5", "--phase", "victory", "--fixture-demo"},
 		isolatedEnv(home, ""),
@@ -1004,8 +1005,8 @@ func TestDirectTermVictoryNavigationAndExitInRealPTY(t *testing.T) {
 	if !p2.WaitOutputContains("Character selection (Exit)", 3*time.Second) {
 		t.Fatalf("mouse pass: SGR click on header Menu did not open Victory modal")
 	}
-	// Click "Character selection" button via SGR mouse press+release (col=20, row=26)
-	p2.Send("\x1b[<0;20;26M\x1b[<0;20;26m")
+	// Click "Character selection" button via SGR mouse press+release (col=70, row=27)
+	p2.Send("\x1b[<0;70;27M\x1b[<0;70;27m")
 	if !p2.WaitOutputContains("Choose your opponent", 3*time.Second) {
 		t.Fatalf("mouse pass: SGR click on Character selection did not leave Victory screen")
 	}
