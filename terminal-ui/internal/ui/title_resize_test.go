@@ -173,3 +173,41 @@ func TestResizeHintCentered(t *testing.T) {
 		}
 	}
 }
+
+func TestResizeHintAmigaCardGaugesAndASCII(t *testing.T) {
+	for _, ascii := range []bool{false, true} {
+		for _, sz := range [][2]int{{120, 30}, {83, 34}, {80, 24}, {58, 16}} {
+			m := fixture()
+			m.Config.ASCII = ascii
+			m.resize(sz[0], sz[1])
+			plain := ansi.Strip(m.render().String())
+			lines := strings.Split(plain, "\n")
+			if len(lines) != sz[1] {
+				t.Fatalf("ascii=%v %v: rows=%d want %d", ascii, sz, len(lines), sz[1])
+			}
+			for r, line := range lines {
+				if w := ansi.StringWidth(line); w != sz[0] {
+					t.Fatalf("ascii=%v %v row %d: width=%d want %d", ascii, sz, r, w, sz[0])
+				}
+			}
+			for _, want := range []string{"MIDNIGHT ROYALE", "size isn't everything", "WIDTH", "HEIGHT", "Minimum: 100 columns", "Q: Quit"} {
+				if !strings.Contains(plain, want) {
+					t.Fatalf("ascii=%v %v missing %q:\n%s", ascii, sz, want, plain)
+				}
+			}
+			if sz[0] >= 100 && !strings.Contains(plain, "taller") {
+				t.Fatalf("ascii=%v %v expected taller prompt when width already ok:\n%s", ascii, sz, plain)
+			}
+			if sz[0] < 100 && !strings.Contains(plain, "wider") {
+				t.Fatalf("ascii=%v %v expected wider prompt when width too small:\n%s", ascii, sz, plain)
+			}
+			if ascii {
+				for _, bad := range []string{"▀", "▄", "█", "░", "╭", "─", "│", "♦", "✦", "↔", "↕", "✓", "↖", "↘"} {
+					if strings.Contains(plain, bad) {
+						t.Fatalf("ascii=true %v leaked non-ASCII glyph %q", sz, bad)
+					}
+				}
+			}
+		}
+	}
+}

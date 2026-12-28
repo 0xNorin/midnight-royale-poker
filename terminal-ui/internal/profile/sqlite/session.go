@@ -20,6 +20,7 @@ type pendingRestore struct {
 	profileID []byte
 	profileHx string
 	digest    [32]byte
+	formatted string
 	nickname  string
 }
 
@@ -46,13 +47,14 @@ type Session struct {
 	remoteIP  string
 	journal   *profile.GuestJournal
 
-	opMu      sync.Mutex
-	closed    bool
-	attached  bool
-	profileID []byte
-	profileHx string
-	digest    [32]byte
-	snapshot  profile.Snapshot
+	opMu       sync.Mutex
+	closed     bool
+	attached   bool
+	profileID  []byte
+	profileHx  string
+	digest     [32]byte
+	activeCode string // live in-memory lowercase Profile ID for Copy SSH / Show ID; never persisted in DB
+	snapshot   profile.Snapshot
 
 	pendingRestore *pendingRestore
 	pendingRotate  *pendingRotate
@@ -78,7 +80,9 @@ func (s *Session) Snapshot() profile.Snapshot {
 			RetentionDays: s.store.RetentionDays(),
 		}
 	}
-	return s.snapshot.Clone()
+	snap := s.snapshot.Clone()
+	snap.CanRevealLocalCode = s.activeCode != ""
+	return snap
 }
 
 func (s *Session) GuestStats() profile.GuestStats {
@@ -182,12 +186,14 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 				return checkErr
 			} else {
 				var nickArg any
+				visibility := "private"
 				if nick != "" {
 					nickArg = nick
+					visibility = "public"
 				}
 				if _, err := tx.ExecContext(wctx,
-					`INSERT INTO profiles (id, code_digest, nickname, visibility, created_at, last_active_at) VALUES (?, ?, ?, 'private', ?, ?)`,
-					cand.profileID, cand.digest[:], nickArg, now.Unix(), now.Unix(),
+					`INSERT INTO profiles (id, code_digest, nickname, visibility, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?)`,
+					cand.profileID, cand.digest[:], nickArg, visibility, now.Unix(), now.Unix(),
 				); err != nil {
 					if isUniqueConstraintError(err) {
 						collision = true
@@ -277,6 +283,8 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 	s.profileID = committedID
 	s.profileHx = committedHx
 	s.digest = committedDigest
+	s.activeCode = committedCode
+	committedSnap.CanRevealLocalCode = true
 	s.snapshot = committedSnap
 	s.journal.Clear()
 
@@ -305,7 +313,7 @@ func (s *Session) PrepareRestore(ctx context.Context, rawCode string) (profile.R
 	if err := s.store.limiter.AllowVerify(s.sessionID, s.remoteIP); err != nil {
 		return profile.RestoreChallenge{}, err
 	}
-	norm, _, err := profile.NormalizeCode(rawCode)
+	norm, formatted, err := profile.NormalizeCode(rawCode)
 	if err != nil {
 		return profile.RestoreChallenge{}, err
 	}
@@ -379,6 +387,7 @@ func (s *Session) PrepareRestore(ctx context.Context, rawCode string) (profile.R
 			profileID: bytes.Clone(pid),
 			profileHx: pidHex,
 			digest:    digest,
+			formatted: formatted,
 			nickname:  sanitizedNick,
 		}
 		return profile.RestoreChallenge{
@@ -435,6 +444,8 @@ func (s *Session) PrepareRestore(ctx context.Context, rawCode string) (profile.R
 	s.profileID = bytes.Clone(pid)
 	s.profileHx = pidHex
 	s.digest = digest
+	s.activeCode = formatted
+	snap.CanRevealLocalCode = true
 	s.snapshot = snap
 
 	return profile.RestoreChallenge{
@@ -550,6 +561,8 @@ func (s *Session) ConfirmRestore(ctx context.Context, token string) (profile.Sna
 	s.profileID = pr.profileID
 	s.profileHx = pr.profileHx
 	s.digest = pr.digest
+	s.activeCode = pr.formatted
+	snap.CanRevealLocalCode = s.activeCode != ""
 	s.snapshot = snap
 	s.pendingRestore = nil
 	s.journal.Clear()
@@ -814,9 +827,125 @@ func (s *Session) SetVisibility(ctx context.Context, public bool) (profile.Snaps
 	return s.snapshot.Clone(), nil
 }
 
-// LocalSaveCode always returns empty on the server-side SQLite session because
-// the server never stores plaintext Save Codes.
-func (s *Session) LocalSaveCode() string { return "" }
+// LocalSaveCode returns the active session's lowercase Profile ID in memory so
+// SSH sessions support Copy SSH / Show ID without storing plaintext codes in DB.
+func (s *Session) LocalSaveCode() string {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.activeCode
+}
+
+// SwitchCode atomically switches an attached session to another Profile ID,
+// keeping the current profile intact if validation, lookup, or reservation fails.
+func (s *Session) SwitchCode(ctx context.Context, rawCode string) (profile.Snapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closed {
+		return profile.Snapshot{}, profile.ErrSessionClosed
+	}
+	if !s.store.Available() {
+		return profile.Snapshot{}, profile.ErrStorageUnavailable
+	}
+	if err := s.store.limiter.AllowVerify(s.sessionID, s.remoteIP); err != nil {
+		return profile.Snapshot{}, err
+	}
+	norm, formatted, err := profile.NormalizeCode(rawCode)
+	if err != nil {
+		return profile.Snapshot{}, err
+	}
+	digest, err := profile.HashCode(norm)
+	if err != nil {
+		return profile.Snapshot{}, err
+	}
+	if s.attached && subtle.ConstantTimeCompare(digest[:], s.digest[:]) == 1 {
+		s.activeCode = formatted
+		snap := s.snapshot.Clone()
+		snap.CanRevealLocalCode = true
+		return snap, nil
+	}
+
+	now := s.store.nowUTC()
+	var pid []byte
+	var lastActive int64
+	lookupErr := s.store.withReadLock(ctx, func(wctx context.Context) error {
+		return s.store.db.QueryRowContext(wctx,
+			`SELECT id, last_active_at FROM profiles WHERE code_digest = ?`,
+			digest[:],
+		).Scan(&pid, &lastActive)
+	})
+	if errors.Is(lookupErr, sql.ErrNoRows) {
+		s.store.limiter.RecordVerifyFailure(s.sessionID, s.remoteIP)
+		return profile.Snapshot{}, profile.ErrCodeNotRecognized
+	}
+	if lookupErr != nil {
+		return profile.Snapshot{}, fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, lookupErr)
+	}
+	if s.store.isExpired(lastActive, now) {
+		s.store.limiter.RecordVerifyFailure(s.sessionID, s.remoteIP)
+		return profile.Snapshot{}, profile.ErrCodeNotRecognized
+	}
+
+	pidHex := hex.EncodeToString(pid)
+	if !s.store.reservations.TryAcquire(pidHex, s.sessionID) {
+		return profile.Snapshot{}, profile.ErrProfileInUse
+	}
+
+	var snap profile.Snapshot
+	var gone bool
+	attachErr := s.store.withWriteLock(ctx, func(wctx context.Context) error {
+		tx, err := s.store.db.BeginTx(wctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		var recheckActive int64
+		err = tx.QueryRowContext(wctx,
+			`SELECT last_active_at FROM profiles WHERE id = ? AND code_digest = ?`,
+			pid, digest[:],
+		).Scan(&recheckActive)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && s.store.isExpired(recheckActive, now)) {
+			gone = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(wctx, `UPDATE profiles SET last_active_at = ? WHERE id = ?`, now.Unix(), pid); err != nil {
+			return err
+		}
+		snap, err = s.store.loadSnapshotTx(wctx, tx, pid)
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if attachErr != nil {
+		s.store.reservations.Release(pidHex, s.sessionID)
+		return profile.Snapshot{}, fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, attachErr)
+	}
+	if gone {
+		s.store.reservations.Release(pidHex, s.sessionID)
+		s.store.limiter.RecordVerifyFailure(s.sessionID, s.remoteIP)
+		return profile.Snapshot{}, profile.ErrCodeNotRecognized
+	}
+
+	if s.attached && s.profileHx != "" && s.profileHx != pidHex {
+		s.store.reservations.Release(s.profileHx, s.sessionID)
+	}
+	s.clearPendingRestoreLocked()
+	s.pendingRotate = nil
+	s.pendingCreate = nil
+	s.attached = true
+	s.profileID = bytes.Clone(pid)
+	s.profileHx = pidHex
+	s.digest = digest
+	s.activeCode = formatted
+	snap.CanRevealLocalCode = true
+	s.snapshot = snap
+	s.journal.Clear()
+	return snap.Clone(), nil
+}
 
 // BeginRotateCode generates a replacement Save Code candidate while keeping the
 // existing Save Code active until ConfirmRotateCode commits.
@@ -887,6 +1016,7 @@ func (s *Session) ConfirmRotateCode(ctx context.Context, token string) error {
 		return fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, txErr)
 	}
 	s.digest = pr.digest
+	s.activeCode = pr.formatted
 	s.pendingRotate = nil
 	return nil
 }
@@ -975,6 +1105,7 @@ func (s *Session) Delete(ctx context.Context, rawCode string) error {
 	s.profileID = nil
 	s.profileHx = ""
 	s.digest = [32]byte{}
+	s.activeCode = ""
 	s.snapshot = profile.Snapshot{}
 	s.pendingRotate = nil
 	s.pendingCreate = nil
@@ -1086,6 +1217,7 @@ func (s *Session) Close() error {
 	s.profileID = nil
 	s.profileHx = ""
 	s.digest = [32]byte{}
+	s.activeCode = ""
 	s.pendingRotate = nil
 	s.pendingCreate = nil
 	s.snapshot = profile.Snapshot{}

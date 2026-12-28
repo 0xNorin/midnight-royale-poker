@@ -5,83 +5,293 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Midnight Royale — SSH Audio</title>
 <style>
-  :root { --bg:#0d101c; --panel:#1b1b2c; --accent:#ddb979; --text:#f3edde; --muted:#aba6b7; --good:#94c9aa; --bad:#e07a7a; }
-  body { margin:0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--text); display:flex; justify-content:center; padding:1.75rem 1rem; }
-  .card { width:100%; max-width:700px; background:var(--panel); border:1px solid var(--accent); border-radius:8px; padding:1.4rem; }
-  h1 { margin:0 0 0.25rem; color:var(--accent); font-size:1.2rem; letter-spacing:0.06em; }
-  .sub { color:var(--muted); margin:0 0 1rem; font-size:0.86rem; }
-  .ways { margin:0 0 1.1rem; }
-  .way { background:#121424; border:1px solid #2b2d44; border-radius:6px; padding:0.7rem 0.85rem; font-size:0.82rem; }
-  .way.active { border-color:var(--accent); }
-  .way b { color:var(--accent); display:block; margin-bottom:0.25rem; font-size:0.86rem; }
-  .way p { margin:0; color:var(--muted); line-height:1.4; }
-  .way code { display:inline-block; margin-top:0.35rem; background:#090b14; color:var(--text); padding:0.2rem 0.4rem; border-radius:3px; font-size:0.78rem; word-break:break-all; }
-  .way a { color:var(--accent); text-decoration:underline; margin-left:0.4rem; }
-  .copy-row { display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap; margin-top:0.4rem; }
-  .copy-row code { margin-top:0; flex:1 1 auto; }
-  button.mini { padding:0.25rem 0.55rem; font-size:0.75rem; font-weight:600; }
-  .row { display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.75rem 0; align-items:center; }
-  input { background:#0d101c; color:var(--text); border:1px solid var(--muted); border-radius:4px; padding:0.55rem 0.75rem; font:inherit; font-size:1rem; letter-spacing:0.12em; text-transform:uppercase; width:11.5rem; }
-  button { background:var(--accent); color:var(--bg); border:0; border-radius:4px; padding:0.55rem 0.95rem; font:inherit; font-weight:700; cursor:pointer; }
-  button.secondary { background:transparent; color:var(--text); border:1px solid var(--muted); }
-  button:disabled { opacity:0.5; cursor:not-allowed; }
-  .status { padding:0.6rem 0.8rem; background:#121424; border-radius:4px; margin:0.6rem 0; font-size:0.85rem; }
-  .good { color:var(--good); } .bad { color:var(--bad); } .muted { color:var(--muted); }
-  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:0.45rem; margin-top:0.7rem; font-size:0.8rem; color:var(--muted); }
-  .stat { background:#121424; padding:0.45rem 0.65rem; border-radius:4px; }
-  .stat b { color:var(--text); display:block; margin-top:0.15rem; }
-  #log { margin-top:0.75rem; background:#090b14; border:1px solid #2a2b42; border-radius:4px; padding:0.55rem; height:120px; overflow:auto; font-size:0.76rem; color:var(--muted); white-space:pre-wrap; }
+  :root {
+    --bg:#0d101c;
+    --panel:#1b1b2c;
+    --surface:#121424;
+    --border:#2b2d44;
+    --accent:#ddb979;
+    --accent-hover:#e8c98e;
+    --text:#f3edde;
+    --muted:#aba6b7;
+    --good:#94c9aa;
+    --bad:#e07a7a;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0;
+    min-height:100vh;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    justify-content:center;
+    align-items:flex-start;
+    padding:clamp(2.5rem, 12vh, 6.5rem) 1rem 2.5rem;
+  }
+  .card {
+    width:100%;
+    max-width:520px;
+    background:var(--panel);
+    border:1px solid rgba(221, 185, 121, 0.55);
+    border-radius:12px;
+    padding:2rem 1.75rem 1.4rem;
+    box-shadow:0 20px 50px rgba(0, 0, 0, 0.45);
+  }
+  h1 {
+    margin:0 0 0.4rem;
+    color:var(--accent);
+    font-size:clamp(0.98rem, 4.2vw, 1.15rem);
+    letter-spacing:0.1em;
+    text-align:center;
+  }
+  .sub {
+    color:var(--muted);
+    margin:0 0 1.5rem;
+    font-size:0.86rem;
+    line-height:1.45;
+    text-align:center;
+  }
+  .code-row {
+    margin:0 0 0.9rem;
+  }
+  .code-row[hidden] {
+    display:none;
+  }
+  .code-row label {
+    display:block;
+    margin:0 0 0.4rem;
+    font-size:0.78rem;
+    color:var(--muted);
+    text-align:center;
+    letter-spacing:0.04em;
+  }
+  input {
+    width:100%;
+    background:var(--bg);
+    color:var(--text);
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:0.75rem 0.9rem;
+    font:inherit;
+    font-size:1.05rem;
+    letter-spacing:0.16em;
+    text-transform:uppercase;
+    text-align:center;
+  }
+  input:focus {
+    outline:none;
+    border-color:var(--accent);
+  }
+  button {
+    font:inherit;
+    cursor:pointer;
+    border-radius:8px;
+    transition:background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+  }
+  button:disabled {
+    opacity:0.48;
+    cursor:not-allowed;
+  }
+  button.primary {
+    width:100%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:0.65rem;
+    background:var(--accent);
+    color:var(--bg);
+    border:1px solid var(--accent);
+    padding:1.15rem 1.4rem;
+    font-size:1.15rem;
+    font-weight:700;
+    letter-spacing:0.04em;
+    box-shadow:0 8px 24px rgba(221, 185, 121, 0.18);
+  }
+  button.primary:hover:not(:disabled) {
+    background:var(--accent-hover);
+    border-color:var(--accent-hover);
+  }
+  button.primary:active:not(:disabled) {
+    transform:translateY(1px);
+  }
+  button.primary:focus-visible {
+    outline:2px solid var(--text);
+    outline-offset:3px;
+  }
+  button.primary.connected {
+    background:rgba(148, 201, 170, 0.14);
+    color:var(--good);
+    border-color:rgba(148, 201, 170, 0.45);
+    box-shadow:none;
+    opacity:1;
+    cursor:default;
+  }
+  button.primary svg {
+    width:1.25rem;
+    height:1.25rem;
+    flex:0 0 auto;
+  }
+  button.secondary {
+    background:transparent;
+    color:var(--text);
+    border:1px solid var(--border);
+    padding:0.5rem 0.9rem;
+    font-size:0.84rem;
+    font-weight:600;
+  }
+  button.secondary:hover:not(:disabled) {
+    border-color:var(--muted);
+    background:rgba(255, 255, 255, 0.04);
+  }
+  .status {
+    margin:0.95rem 0 0;
+    font-size:0.84rem;
+    line-height:1.45;
+    text-align:center;
+    min-height:1.25em;
+  }
+  .good { color:var(--good); }
+  .bad { color:var(--bad); }
+  .muted { color:var(--muted); }
+  details.tech {
+    margin-top:1.5rem;
+    padding-top:1rem;
+    border-top:1px solid var(--border);
+  }
+  details.tech summary {
+    list-style:none;
+    cursor:pointer;
+    user-select:none;
+    color:var(--muted);
+    font-size:0.8rem;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:0.45rem;
+    padding:0.2rem 0;
+  }
+  details.tech summary::-webkit-details-marker {
+    display:none;
+  }
+  details.tech summary::before {
+    content:'▸';
+    display:inline-block;
+    transition:transform 0.15s ease;
+  }
+  details.tech[open] summary::before {
+    transform:rotate(90deg);
+  }
+  details.tech summary:hover {
+    color:var(--text);
+  }
+  .tech-body {
+    margin-top:0.95rem;
+  }
+  .controls {
+    display:flex;
+    gap:0.55rem;
+    flex-wrap:wrap;
+  }
+  .controls button {
+    flex:1 1 0;
+  }
+  .tech-status {
+    padding:0.55rem 0.75rem;
+    background:var(--surface);
+    border-radius:6px;
+    margin:0.75rem 0 0;
+    font-size:0.78rem;
+    line-height:1.45;
+  }
+  .stats {
+    display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(135px, 1fr));
+    gap:0.45rem;
+    margin-top:0.65rem;
+    font-size:0.76rem;
+    color:var(--muted);
+  }
+  .stat {
+    background:var(--surface);
+    padding:0.45rem 0.65rem;
+    border-radius:6px;
+  }
+  .stat b {
+    color:var(--text);
+    display:block;
+    margin-top:0.15rem;
+    font-size:0.8rem;
+  }
+  #log {
+    margin-top:0.65rem;
+    background:#090b14;
+    border:1px solid #2a2b42;
+    border-radius:6px;
+    padding:0.55rem;
+    height:120px;
+    overflow:auto;
+    font-size:0.74rem;
+    color:var(--muted);
+    white-space:pre-wrap;
+  }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>MIDNIGHT ROYALE — SSH AUDIO</h1>
-  <p class="sub">SSH is text-only, so audio runs locally in your browser — or skip to play muted.</p>
+  <p class="sub">Keep this tab open to hear game audio while playing.</p>
 
-  <div class="ways">
-    <div class="way active">
-      <b>Browser audio (zero install)</b>
-      <p>Keep this tab open while playing. Sounds cache locally once (~1.5 MB). No game state leaves SSH.</p>
-      <div class="copy-row">
-        <button id="copyLinkBtn" class="secondary mini" type="button">Copy browser link</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="row">
-    <label for="code" class="muted">Pair code:</label>
+  <div id="codeRow" class="code-row">
+    <label for="code">Pair code from SSH</label>
     <input id="code" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="12">
-    <button id="connectBtn">Enable Audio</button>
-    <button id="testBtn" class="secondary" disabled>Test Sound</button>
-    <button id="muteBtn" class="secondary" disabled>Mute</button>
-    <button id="skipBtn" class="secondary">Skip</button>
   </div>
 
-  <div id="packInfo" class="status muted">Loading sound pack manifest…</div>
-  <div id="connStatus" class="status muted">Not paired. Enter the code from SSH (or open the link from SSH).</div>
+  <button id="connectBtn" class="primary" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+    </svg>
+    <span id="connectLabel">Enable Audio</span>
+  </button>
 
-  <div class="stats">
-    <div class="stat">Bytes downloaded<b id="stBytes">0 B</b></div>
-    <div class="stat">Cache hits<b id="stCache">0</b></div>
-    <div class="stat">Decoded / Audio<b id="stAudio">0 tracks</b></div>
-    <div class="stat">Events scheduled<b id="stEvents">0</b></div>
-    <div class="stat">Event→Schedule delay<b id="stLatency">—</b></div>
-  </div>
+  <div id="connStatus" class="status muted">Enter the pair code from SSH.</div>
 
-  <div id="log" aria-live="polite"></div>
+  <details id="techDetails" class="tech">
+    <summary>Audio controls &amp; technical info</summary>
+    <div class="tech-body">
+      <div class="controls">
+        <button id="testBtn" class="secondary" type="button" disabled>Test Sound</button>
+        <button id="muteBtn" class="secondary" type="button" disabled>Mute</button>
+      </div>
+
+      <div id="packInfo" class="tech-status muted">Loading sound pack manifest…</div>
+
+      <div class="stats">
+        <div class="stat">Bytes downloaded<b id="stBytes">0 B</b></div>
+        <div class="stat">Cache hits<b id="stCache">0</b></div>
+        <div class="stat">Decoded / Audio<b id="stAudio">0 tracks</b></div>
+        <div class="stat">Events scheduled<b id="stEvents">0</b></div>
+        <div class="stat">Event→Schedule delay<b id="stLatency">—</b></div>
+      </div>
+
+      <div id="log" aria-live="polite"></div>
+    </div>
+  </details>
 </div>
 <script>
 (() => {
   const CACHE_NAME = 'midnight-royale-sound-pack-v1';
   const els = {
+    codeRow: document.getElementById('codeRow'),
     code: document.getElementById('code'),
     connect: document.getElementById('connectBtn'),
+    connectLabel: document.getElementById('connectLabel'),
     test: document.getElementById('testBtn'),
     mute: document.getElementById('muteBtn'),
-    skip: document.getElementById('skipBtn'),
     packInfo: document.getElementById('packInfo'),
     connStatus: document.getElementById('connStatus'),
-    copyLink: document.getElementById('copyLinkBtn'),
     stBytes: document.getElementById('stBytes'),
     stCache: document.getElementById('stCache'),
     stAudio: document.getElementById('stAudio'),
@@ -89,6 +299,18 @@
     stLatency: document.getElementById('stLatency'),
     log: document.getElementById('log'),
   };
+
+  function setConnectButton(label, connected) {
+    if (els.connectLabel) els.connectLabel.textContent = label;
+    else if (els.connect) els.connect.textContent = label;
+    if (els.connect && els.connect.classList) {
+      els.connect.classList.toggle('connected', !!connected);
+    }
+  }
+
+  function showCodeRow(show) {
+    if (els.codeRow) els.codeRow.hidden = !show;
+  }
 
   function updateAudioStat() {
     if (!els.stAudio) return;
@@ -135,41 +357,6 @@
     return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  let baseURL = (window.location && window.location.origin) ? (window.location.origin + '/') : 'http://127.0.0.1:22223/';
-  let lastKnownCode = '';
-
-  function currentBrowserLink() {
-    const codeHint = (els.code && els.code.value.trim()) || lastKnownCode;
-    return codeHint ? `${baseURL.replace(/\/+$/, '')}/#pair=${codeHint}` : baseURL;
-  }
-
-  async function copyText(text, btn, defaultLabel) {
-    let ok = false;
-    try {
-      if (window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
-        await window.navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (_) {}
-    if (!ok && document && document.createElement && document.body && document.execCommand) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = !!document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch (_) {}
-    }
-    if (btn) {
-      btn.textContent = ok ? 'Copied!' : 'Copy failed';
-      setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
-    }
-    log(ok ? `Copied to clipboard: ${text}` : 'Clipboard copy unavailable in this browser.');
-  }
-
   // Consume optional #pair=XXXX-XXXX fragment (never sent to HTTP servers) and
   // immediately clear it from the address bar/history.
   function consumeHashPairCode() {
@@ -179,24 +366,15 @@
       const m = /^#pair=([A-Za-z0-9-]{4,16})$/.exec(loc.hash.trim());
       if (!m) return;
       const prefill = m[1].toUpperCase();
-      lastKnownCode = prefill;
       els.code.value = prefill;
+      showCodeRow(false);
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '', (loc.pathname || '/') + (loc.search || ''));
       }
       els.connStatus.className = 'status good';
-      els.connStatus.textContent = 'Pair code loaded from SSH — click Enable Audio to start.';
+      els.connStatus.textContent = 'Ready — click Enable Audio to start.';
       if (els.connect && els.connect.focus) els.connect.focus();
       log('Loaded one-time code from URL fragment and cleared address bar.');
-    } catch (_) {}
-  }
-
-  async function loadInfo() {
-    try {
-      const resp = await fetch('/api/info', { cache: 'no-store' });
-      if (!resp.ok) return;
-      const info = await resp.json();
-      if (info.base_url) baseURL = info.base_url;
     } catch (_) {}
   }
 
@@ -213,7 +391,7 @@
         `SFX ${fmtBytes(manifest.total_sfx_bytes)} + Music ${fmtBytes(manifest.total_music_bytes)} = ` +
         `${fmtBytes(manifest.total_bytes)} initial${ambNote} (cached by SHA-256).`;
     } catch (e) {
-      els.packInfo.className = 'status bad';
+      els.packInfo.className = 'tech-status bad';
       els.packInfo.textContent = 'Sound pack unavailable: ' + e.message;
     }
   }
@@ -460,11 +638,16 @@
       case 'revoke':
         wantMusic = false;
         ambDesiredId = '';
+        localMuted = false;
         stopAll();
         if (es) { es.close(); es = null; }
         els.connStatus.className = 'status muted';
-        els.connStatus.textContent = 'SSH session ended — pairing revoked.';
+        els.connStatus.textContent = 'SSH session ended.';
         els.connect.disabled = false;
+        setConnectButton('Enable Audio', false);
+        if (els.mute) { els.mute.disabled = true; els.mute.textContent = 'Mute'; }
+        if (els.test) els.test.disabled = true;
+        showCodeRow(true);
         log('Session closed; pairing revoked.');
         break;
     }
@@ -472,8 +655,16 @@
 
   els.connect.addEventListener('click', async () => {
     const code = els.code.value.trim();
-    if (!code) { log('Enter the one-time pairing code from SSH first.'); return; }
+    if (!code) {
+      showCodeRow(true);
+      els.connStatus.className = 'status bad';
+      els.connStatus.textContent = 'Enter the pair code from SSH first.';
+      if (els.code && els.code.focus) els.code.focus();
+      log('Enter the one-time pairing code from SSH first.');
+      return;
+    }
     els.connect.disabled = true;
+    setConnectButton('Connecting…', false);
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
@@ -491,16 +682,16 @@
       if (!resp.ok) throw new Error(await resp.text() || ('HTTP ' + resp.status));
       const paired = await resp.json();
       els.code.value = ''; // clear secret code from DOM immediately
-      els.mute.disabled = false;
+      showCodeRow(false);
+      if (els.mute) els.mute.disabled = false;
       els.connStatus.className = 'status good';
-      els.connStatus.textContent = 'Paired to SSH session. Loading SFX first…';
+      els.connStatus.textContent = 'Connecting — loading audio…';
       log('Paired! Loading SFX tracks first…');
 
       // Load SFX first for fast startup, then music in the background.
       await decodeTracks(manifest.sfx);
       if (els.test && buffers.has('blip')) els.test.disabled = false;
       log(`SFX ready (${buffers.size}/${manifest.sfx.length} decoded).`);
-      els.connStatus.textContent = 'Connected — SFX ready, loading intro music…';
 
       es = new EventSource(paired.events_url);
       es.onmessage = (msg) => {
@@ -515,8 +706,15 @@
       if (ctx && buffers.size === 0) {
         els.connStatus.className = 'status bad';
         els.connStatus.textContent = 'Connected, but this browser could not decode Ogg Vorbis audio. Try Chrome, Edge, or Firefox.';
+        setConnectButton('Audio Unavailable', false);
+      } else if (localMuted) {
+        els.connStatus.className = 'status muted';
+        els.connStatus.textContent = 'Audio muted — unmute below to resume.';
+        setConnectButton('Audio Active', true);
       } else {
-        els.connStatus.textContent = 'Connected — all local audio cached and ready.';
+        els.connStatus.className = 'status good';
+        els.connStatus.textContent = 'Audio active — keep this tab open while playing.';
+        setConnectButton('Audio Active', true);
       }
       updateAudioStat();
       if (wantMusic && serverEnabled && !localMuted && !musicSource) {
@@ -531,9 +729,11 @@
         playAmbience(paired.state.ambience_id, paired.state.ambience_gain_db);
       }
     } catch (e) {
+      showCodeRow(true);
       els.connStatus.className = 'status bad';
       els.connStatus.textContent = 'Pairing failed: ' + e.message;
       els.connect.disabled = false;
+      setConnectButton('Enable Audio', false);
       log('Error: ' + e.message);
     }
   });
@@ -542,13 +742,6 @@
     els.code.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !els.connect.disabled) els.connect.click();
     });
-    els.code.addEventListener('input', () => {
-      lastKnownCode = els.code.value.trim().toUpperCase();
-    });
-  }
-
-  if (els.copyLink) {
-    els.copyLink.addEventListener('click', () => copyText(currentBrowserLink(), els.copyLink, 'Copy browser link'));
   }
 
   if (els.test) {
@@ -566,26 +759,25 @@
     });
   }
 
-  els.mute.addEventListener('click', () => {
-    localMuted = !localMuted;
-    els.mute.textContent = localMuted ? 'Unmute' : 'Mute';
-    if (localMuted) stopAll();
-    else {
-      if (wantMusic && serverEnabled) playMusic();
-      if (ambDesiredId && serverEnabled) playAmbience(ambDesiredId, ambDesiredGainDB);
-    }
-    log(localMuted ? 'Local playback muted.' : 'Local playback unmuted.');
-  });
-
-  els.skip.addEventListener('click', () => {
-    stopAll();
-    if (es) { es.close(); es = null; }
-    els.connStatus.className = 'status muted';
-    els.connStatus.textContent = 'Skipped — you can play Midnight Royale over SSH with sound off.';
-  });
+  if (els.mute) {
+    els.mute.addEventListener('click', () => {
+      localMuted = !localMuted;
+      els.mute.textContent = localMuted ? 'Unmute' : 'Mute';
+      if (localMuted) {
+        stopAll();
+        els.connStatus.className = 'status muted';
+        els.connStatus.textContent = 'Audio muted — unmute below to resume.';
+      } else {
+        if (wantMusic && serverEnabled) playMusic();
+        if (ambDesiredId && serverEnabled) playAmbience(ambDesiredId, ambDesiredGainDB);
+        els.connStatus.className = 'status good';
+        els.connStatus.textContent = 'Audio active — keep this tab open while playing.';
+      }
+      log(localMuted ? 'Local playback muted.' : 'Local playback unmuted.');
+    });
+  }
 
   consumeHashPairCode();
-  loadInfo();
   loadManifest();
 })();
 </script>

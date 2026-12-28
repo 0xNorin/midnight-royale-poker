@@ -22,6 +22,9 @@ import (
 
 	"midnight-royale/assets"
 	"midnight-royale/internal/cell"
+	"midnight-royale/internal/profile"
+	profilesqlite "midnight-royale/internal/profile/sqlite"
+	"midnight-royale/internal/progress"
 	"midnight-royale/internal/ui"
 )
 
@@ -1013,5 +1016,143 @@ func TestSSHLivingFXRealWireBandwidthAndProfiles(t *testing.T) {
 
 	_, _ = stdin.Write([]byte("q"))
 	time.Sleep(150 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\r"))
+}
+
+// TestSSHUsernameProfileAutoLoginAndWelcomeBack verifies that connecting with
+// `ssh <profile-id>@host` automatically attaches the profile, greets the player
+// with "Welcome back, <NICK>" in the SSH lobby, and hydrates progress inside
+// the game without requiring manual code entry.
+func TestSSHUsernameProfileAutoLoginAndWelcomeBack(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	store, err := profilesqlite.Open(ctx, profilesqlite.Config{
+		Path:        dbPath,
+		Catalog:     ui.ProfileCatalog(),
+		AllowCreate: true,
+		AutoMigrate: true,
+	})
+	if err != nil {
+		t.Fatalf("profilesqlite.Open: %v", err)
+	}
+	defer store.Close()
+
+	seed := store.NewSession("127.0.0.1")
+	res, err := seed.Create(ctx, "NORIN")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := seed.RecordRun(ctx, profile.RunEvent{
+		RunID:        "0102030405060708090a0b0c0d0e0f10",
+		CollectionID: progress.GrandRivieraHotel,
+		CharacterID:  "amy",
+		ScoreVersion: progress.RoyalScoreVersion,
+		LostHands:    0,
+		LostStages:   0,
+		CompletedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("RecordRun: %v", err)
+	}
+	_ = seed.Close()
+
+	assets := mustTestAssets(t)
+	srv, err := Start(Config{
+		Listen:          "127.0.0.1:0",
+		HostKeyPath:     filepath.Join(t.TempDir(), "host_ed25519"),
+		MaxSessions:     4,
+		RateEvery:       0,
+		Colors:          "truecolor",
+		Renderer:        "direct",
+		Direct:          false,
+		ReducedMotion:   true,
+		ProfileProvider: store,
+	}, assets, t.Logf)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Shutdown(ctx)
+
+	// Dial with the 16-char Profile ID as the SSH username.
+	cfg := &gossh.ClientConfig{
+		User:            res.SaveCode,
+		HostKeyCallback: gossh.FixedHostKey(srv.HostPublicKey()),
+		Timeout:         5 * time.Second,
+	}
+	client, err := gossh.Dial("tcp", srv.Addr(), cfg)
+	if err != nil {
+		t.Fatalf("gossh.Dial(%q): %v", res.SaveCode, err)
+	}
+	defer client.Close()
+
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	defer sess.Close()
+	if err := sess.RequestPty("xterm-256color", 40, 104, gossh.TerminalModes{}); err != nil {
+		t.Fatalf("RequestPty: %v", err)
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	if err := sess.Shell(); err != nil {
+		t.Fatalf("Shell: %v", err)
+	}
+
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	go func() {
+		tmp := make([]byte, 8192)
+		for {
+			n, rerr := stdout.Read(tmp)
+			if n > 0 {
+				mu.Lock()
+				buf.Write(tmp[:n])
+				mu.Unlock()
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+	waitFor := func(substr string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			s := buf.String()
+			mu.Unlock()
+			if strings.Contains(s, substr) {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		mu.Lock()
+		got := buf.String()
+		mu.Unlock()
+		t.Fatalf("timed out waiting for %q over SSH; got tail:\n%q", substr, got[max(0, len(got)-600):])
+	}
+
+	// 1. SSH lobby greets the player by nickname and shows progress summary.
+	waitFor("Welcome back, NORIN")
+	waitFor("1/36 beaten")
+
+	// 2. Press Enter to launch the game, pass opening + Check-in -> header shows NORIN!
+	_, _ = stdin.Write([]byte("\r"))
+	waitFor("E N T E R")
+	_, _ = stdin.Write([]byte("\r"))
+	waitFor("C H E C K")
+	time.Sleep(400 * time.Millisecond)
+	_, _ = stdin.Write([]byte("\r"))
+	waitFor("P Profile")
+	waitFor("NORIN")
+
+	_, _ = stdin.Write([]byte("q"))
+	time.Sleep(100 * time.Millisecond)
 	_, _ = stdin.Write([]byte("\r"))
 }

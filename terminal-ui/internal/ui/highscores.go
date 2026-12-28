@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"midnight-royale/internal/cell"
 	"midnight-royale/internal/profile"
+	"midnight-royale/internal/progress"
 )
 
 const (
@@ -47,7 +49,129 @@ type CollectionHighScores struct {
 // HighScoresResponse holds the public Top 10 leaderboards keyed by collection ID.
 type HighScoresResponse struct {
 	GeneratedAtUnix int64
+	ScoreVersion    int
 	Collections     map[CollectionID]CollectionHighScores
+}
+
+type arcadeSeed struct {
+	nickname string
+	total    int
+}
+
+const (
+	arcadeSeedRosterSize = 12
+	arcadeSeedMaxScore   = 120000
+)
+
+// arcadeSeeds mirrors ARCADE_SEEDS in internal/profileapi/highscores.html so
+// the in-game High Scores modal and https://play.0xnorin.app/highscores always
+// display the exact same classic arcade Top 10 while keeping SQLite and
+// /api/highscores strictly limited to real players.
+var arcadeSeeds = map[CollectionID][]arcadeSeed{
+	CollectionGrandRivieraHotel: {
+		{"ACE", 10000}, {"SID", 8000}, {"MAX", 6500}, {"VIC", 5000}, {"JAX", 4000},
+		{"AMY", 3000}, {"BOB", 2000}, {"ZAP", 1500}, {"C64", 1000}, {"AAA", 500},
+	},
+	CollectionAzurePalmsResort: {
+		{"VIC", 10000}, {"AMY", 8000}, {"C64", 6500}, {"ZAP", 5000}, {"AAA", 4000},
+		{"MAX", 3000}, {"SID", 2000}, {"ACE", 1500}, {"BOB", 1000}, {"JAX", 500},
+	},
+	CollectionStarlightLodge: {
+		{"C64", 10000}, {"ZAP", 8000}, {"JAX", 6500}, {"BOB", 5000}, {"SID", 4000},
+		{"ACE", 3000}, {"AAA", 2000}, {"MAX", 1500}, {"VIC", 1000}, {"AMY", 500},
+	},
+}
+
+// HighScoresDisplayEntries merges real public entries with classic arcade seed
+// entries using the exact same sorting, real-over-seed tie-breaking, and
+// 10-slot falloff rules as https://play.0xnorin.app/highscores.
+func HighScoresDisplayEntries(board CollectionHighScores, scoreVersion int) []HighScoreEntry {
+	seeds, hasSeeds := arcadeSeeds[board.ID]
+	canSeed := scoreVersion == progress.RoyalScoreVersion &&
+		board.RosterSize == arcadeSeedRosterSize &&
+		board.MaxScore == arcadeSeedMaxScore &&
+		hasSeeds
+
+	if !canSeed {
+		limit := min(len(board.Entries), highScoresTopN)
+		out := make([]HighScoreEntry, 0, limit)
+		for i := range limit {
+			e := board.Entries[i]
+			rank := e.Rank
+			if rank <= 0 {
+				rank = i + 1
+			}
+			nick := e.Nickname
+			if nick == "" {
+				nick = "PLAYER"
+			}
+			out = append(out, HighScoreEntry{Rank: rank, Nickname: nick, Total: max(0, e.Total)})
+		}
+		return out
+	}
+
+	type mergedItem struct {
+		real     bool
+		apiIndex int
+		nickname string
+		total    int
+	}
+	merged := make([]mergedItem, 0, len(board.Entries)+len(seeds))
+	for i, e := range board.Entries {
+		nick := e.Nickname
+		if nick == "" {
+			nick = "PLAYER"
+		}
+		merged = append(merged, mergedItem{
+			real:     true,
+			apiIndex: i,
+			nickname: nick,
+			total:    max(0, e.Total),
+		})
+	}
+	for i, s := range seeds {
+		merged = append(merged, mergedItem{
+			real:     false,
+			apiIndex: i,
+			nickname: s.nickname,
+			total:    s.total,
+		})
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].total != merged[j].total {
+			return merged[i].total > merged[j].total
+		}
+		if merged[i].real != merged[j].real {
+			return merged[i].real
+		}
+		return merged[i].apiIndex < merged[j].apiIndex
+	})
+
+	limit := min(len(merged), highScoresTopN)
+	out := make([]HighScoreEntry, 0, limit)
+	lastRealRank := 0
+	hasLastReal := false
+	lastRealTotal := 0
+	for i := range limit {
+		item := merged[i]
+		pos := i + 1
+		rank := pos
+		if item.real {
+			if hasLastReal && item.total == lastRealTotal {
+				rank = lastRealRank
+			} else {
+				lastRealRank = rank
+				lastRealTotal = item.total
+				hasLastReal = true
+			}
+		}
+		out = append(out, HighScoreEntry{
+			Rank:     rank,
+			Nickname: item.nickname,
+			Total:    item.total,
+		})
+	}
+	return out
 }
 
 // HighScoresFetcher loads public collection high scores without blocking UI rendering.
@@ -123,6 +247,7 @@ func (f *httpHighScoresFetcher) FetchHighScores(ctx context.Context) (HighScores
 	}
 	out := HighScoresResponse{
 		GeneratedAtUnix: raw.GeneratedAtUnix,
+		ScoreVersion:    raw.ScoreVersion,
 		Collections:     make(map[CollectionID]CollectionHighScores, len(raw.Collections)),
 	}
 	for _, col := range raw.Collections {
@@ -192,9 +317,9 @@ func (m *Model) openHighScores() {
 	if m.Config.HighScores == nil {
 		m.hs.loading = false
 		if m.Config.HighScoresOffline {
-			m.hs.errMsg = "Offline mode — online high scores are disabled."
+			m.hs.errMsg = "Offline mode — high scores unavailable."
 		} else {
-			m.hs.errMsg = "Online high scores are currently unavailable."
+			m.hs.errMsg = "High scores unavailable."
 		}
 		return
 	}
@@ -238,9 +363,9 @@ func (m *Model) applyHighScoresResult(msg highScoresResultMsg) {
 	m.hs.loading = false
 	if msg.Err != nil {
 		if errors.Is(msg.Err, context.DeadlineExceeded) {
-			m.hs.errMsg = "Timed out contacting high scores server."
+			m.hs.errMsg = "High scores server timed out."
 		} else {
-			m.hs.errMsg = "Could not load high scores. Check connection and press R."
+			m.hs.errMsg = "Could not load high scores."
 		}
 		return
 	}
@@ -372,25 +497,41 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 	pt.BG = t.Panel
 
 	w := min(76, m.W-6)
-	const h = 23
+	const h = 22
 	x := (m.W - w) / 2
 	y := (m.H - h) / 2
 	inner := w - 6
 
-	m.profileDrawBox(c, x, y, w, h, t)
+	if !m.Config.ASCII {
+		c.darkenRect(x+1, y+1, w, h, 42, 100)
+	}
+	c.fill(x, y, w, h, t.Panel)
+	tl, tr, bl, br := m.sym("╭", "+"), m.sym("╮", "+"), m.sym("╰", "+"), m.sym("╯", "+")
+	hz := '─'
+	vt := "│"
+	if m.Config.ASCII {
+		hz = '-'
+		vt = "|"
+	}
+	c.putStyled(x, y, tl, t.Accent, t.Panel, false)
+	c.putRepeat(x+1, y, hz, max(0, w-2), t.Accent, t.Panel, false)
+	c.putStyled(x+w-1, y, tr, t.Accent, t.Panel, false)
+	c.putStyled(x, y+h-1, bl, t.Accent, t.Panel, false)
+	c.putRepeat(x+1, y+h-1, hz, max(0, w-2), t.Accent, t.Panel, false)
+	c.putStyled(x+w-1, y+h-1, br, t.Accent, t.Panel, false)
+	for i := 1; i < h-1; i++ {
+		c.putStyled(x, y+i, vt, t.Accent, t.Panel, false)
+		c.putStyled(x+w-1, y+i, vt, t.Accent, t.Panel, false)
+	}
 
 	star := m.sym("✦", "*")
 	sep := m.sym("·", "-")
 	arrow := m.sym("›", ">")
-	hz := '─'
-	if m.Config.ASCII {
-		hz = '-'
-	}
 
 	// Row y+2: Title in collection accent.
-	title := star + "  O N L I N E   H I G H   S C O R E S  " + sep + "  T O P   1 0  " + star
+	title := star + "  H I G H   S C O R E S  " + sep + "  T O P   1 0  " + star
 	if cell.PlainWidth(title) > inner {
-		title = "ONLINE HIGH SCORES " + sep + " TOP 10"
+		title = "HIGH SCORES " + sep + " TOP 10"
 	}
 	c.putStyled(x+(w-cell.PlainWidth(title))/2, y+2, title, t.Accent, t.Panel, true)
 
@@ -421,7 +562,6 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 	c.button(sx+5+maxColW+2, y+3, ">", "hs:next", false, pt)
 	c.putStyled(sx+5+maxColW+7, y+3, counter, t.Muted, t.Panel, false)
 
-	// Row y+4: Subtitle with max score.
 	board, hasBoard := m.hs.data.Collections[col.ID]
 	maxScore := board.MaxScore
 	rosterSize := board.RosterSize
@@ -431,48 +571,42 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 	if rosterSize <= 0 {
 		rosterSize = 12
 	}
-	sub := fmt.Sprintf("Online read-only ranking %s Max score %s %s No profile required", sep, num(maxScore), sep)
-	if cell.PlainWidth(sub) > inner {
-		sub = fmt.Sprintf("Online read-only ranking %s Max score %s", sep, num(maxScore))
+	var displayEntries []HighScoreEntry
+	if hasBoard {
+		displayEntries = HighScoresDisplayEntries(board, m.hs.data.ScoreVersion)
 	}
-	c.putStyled(x+max(3, (w-cell.PlainWidth(sub))/2), y+4, sub, t.Muted, t.Panel, false)
 
-	// Row y+5: Top divider.
-	c.putRepeat(x+3, y+5, hz, inner, t.Muted, t.Panel, false)
+	// Row y+4: Top divider.
+	c.putRepeat(x+3, y+4, hz, inner, t.Muted, t.Panel, false)
 
-	// Rows y+6 .. y+16: Header + 10 leaderboard rows (or status / empty state).
+	// Rows y+5 .. y+15: Header + 10 leaderboard rows (or compact status).
 	tableW := min(58, inner)
 	tx := x + (w-tableW)/2
 
 	switch {
 	case m.hs.loading && !m.hs.loaded:
-		msg := "Loading Top 10 high scores..."
-		c.putStyled(x+(w-cell.PlainWidth(msg))/2, y+11, msg, t.Accent, t.Panel, true)
+		msg := "Loading..."
+		c.putStyled(x+(w-cell.PlainWidth(msg))/2, y+10, msg, t.Accent, t.Panel, true)
 
 	case m.hs.errMsg != "" && !m.hs.loaded:
 		errText := m.hs.errMsg
 		if cell.PlainWidth(errText) > inner {
 			errText = ansi.Truncate(errText, inner, "")
 		}
-		c.putStyled(x+(w-cell.PlainWidth(errText))/2, y+10, errText, t.Bad, t.Panel, true)
+		c.putStyled(x+(w-cell.PlainWidth(errText))/2, y+9, errText, t.Bad, t.Panel, true)
 		if m.Config.HighScores != nil {
-			hint := "Press R to retry or visit the web leaderboard below."
-			c.putStyled(x+max(3, (w-cell.PlainWidth(hint))/2), y+12, hint, t.Muted, t.Panel, false)
-		} else {
-			hint := "Visit the public Hall of Fame in your browser below."
-			c.putStyled(x+max(3, (w-cell.PlainWidth(hint))/2), y+12, hint, t.Muted, t.Panel, false)
+			hint := "Press R to retry."
+			c.putStyled(x+max(3, (w-cell.PlainWidth(hint))/2), y+11, hint, t.Muted, t.Panel, false)
 		}
 
-	case !hasBoard || len(board.Entries) == 0:
-		emptyTitle := "No public high scores for this collection yet."
-		emptyLine1 := fmt.Sprintf("Complete all %d opponents to earn a Collection Score.", rosterSize)
-		emptyLine2 := "Set Profile " + arrow + " Manage " + arrow + " High scores: Public to appear here."
+	case !hasBoard || len(displayEntries) == 0:
+		emptyTitle := "No public high scores yet."
+		emptySub := fmt.Sprintf("Complete all %d opponents to qualify.", rosterSize)
 		c.putStyled(x+max(3, (w-cell.PlainWidth(emptyTitle))/2), y+9, emptyTitle, t.Text, t.Panel, true)
-		c.putStyled(x+max(3, (w-cell.PlainWidth(emptyLine1))/2), y+11, emptyLine1, t.Muted, t.Panel, false)
-		c.putStyled(x+max(3, (w-cell.PlainWidth(emptyLine2))/2), y+12, emptyLine2, t.Muted, t.Panel, false)
+		c.putStyled(x+max(3, (w-cell.PlainWidth(emptySub))/2), y+11, emptySub, t.Muted, t.Panel, false)
 
 	default:
-		// Table header on y+6.
+		// Table header on y+5.
 		// Columns within tableW=58:
 		// rank(4) + 3 + player(12) + 4 + score(10) + 4 + bar(12) + 2 + pct(4) = 55
 		const (
@@ -482,15 +616,15 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 			colBar    = 37
 			colPct    = 51
 		)
-		c.putStyled(tx+colRank, y+6, "RANK", t.Muted, t.Panel, true)
-		c.putStyled(tx+colPlayer, y+6, "PLAYER", t.Muted, t.Panel, true)
-		c.putStyled(tx+colScore, y+6, fmt.Sprintf("%10s", "SCORE"), t.Muted, t.Panel, true)
-		c.putStyled(tx+colBar, y+6, "COMPLETION", t.Muted, t.Panel, true)
+		c.putStyled(tx+colRank, y+5, "RANK", t.Muted, t.Panel, true)
+		c.putStyled(tx+colPlayer, y+5, "PLAYER", t.Muted, t.Panel, true)
+		c.putStyled(tx+colScore, y+5, fmt.Sprintf("%10s", "SCORE"), t.Muted, t.Panel, true)
+		c.putStyled(tx+colBar, y+5, "COMPLETION", t.Muted, t.Panel, true)
 
-		limit := min(len(board.Entries), highScoresTopN)
+		limit := min(len(displayEntries), highScoresTopN)
 		for i := range limit {
-			e := board.Entries[i]
-			ry := y + 7 + i
+			e := displayEntries[i]
+			ry := y + 6 + i
 
 			rankColor := t.Muted
 			nameColor := t.Text
@@ -536,34 +670,34 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 		}
 	}
 
-	// Row y+17: Bottom divider (with subtle refresh status if re-fetching).
-	c.putRepeat(x+3, y+17, hz, inner, t.Muted, t.Panel, false)
+	// Row y+16: Bottom divider (with subtle refresh status if re-fetching).
+	c.putRepeat(x+3, y+16, hz, inner, t.Muted, t.Panel, false)
 	if m.hs.loading && m.hs.loaded {
 		badge := " Refreshing... "
-		c.putStyled(x+(w-len(badge))/2, y+17, badge, t.Accent, t.Panel, true)
+		c.putStyled(x+(w-len(badge))/2, y+16, badge, t.Accent, t.Panel, true)
 	} else if m.hs.errMsg != "" && m.hs.loaded {
-		badge := " Refresh failed (showing cached) "
-		c.putStyled(x+(w-len(badge))/2, y+17, badge, t.Bad, t.Panel, true)
+		badge := " Refresh failed "
+		c.putStyled(x+(w-len(badge))/2, y+16, badge, t.Bad, t.Panel, true)
 	}
 
-	// Row y+18: Clickable OSC 8 web Hall of Fame link.
+	// Row y+17: Clickable OSC 8 web Hall of Fame link.
 	linkPrefix := "Hall of Fame " + arrow + " "
 	linkTotal := cell.PlainWidth(linkPrefix) + len(HighScoresWebURL)
 	lx := x + max(3, (w-linkTotal)/2)
-	c.putStyled(lx, y+18, linkPrefix, t.Muted, t.Panel, false)
-	c.putStyled(lx+cell.PlainWidth(linkPrefix), y+18, HighScoresWebURL, t.Accent, t.Panel, true)
+	c.putStyled(lx, y+17, linkPrefix, t.Muted, t.Panel, false)
+	c.putStyled(lx+cell.PlainWidth(linkPrefix), y+17, HighScoresWebURL, t.Accent, t.Panel, true)
 
-	// Row y+20: Action buttons.
+	// Row y+19: Action buttons.
 	btns := m.highScoresButtons()
 	if m.hs.focus < 0 || m.hs.focus >= len(btns) {
 		m.hs.focus = len(btns) - 1
 	}
-	centeredButtonRow(c, y+20, btns, func(i int) bool { return i == m.hs.focus }, pt)
+	centeredButtonRow(c, y+19, btns, func(i int) bool { return i == m.hs.focus }, pt)
 
-	// Row y+21: Compact keyboard hint.
-	hint := m.sym("← →", "<- ->") + " collection " + sep + " Esc close"
+	// Row y+20: Compact keyboard hint.
+	hint := m.sym("← →", "<- ->") + " switch " + sep + " Esc close"
 	if m.Config.HighScores != nil {
-		hint = m.sym("← →", "<- ->") + " collection " + sep + " R refresh " + sep + " Esc close"
+		hint = m.sym("← →", "<- ->") + " switch " + sep + " R refresh " + sep + " Esc close"
 	}
-	c.putStyled(x+max(3, (w-cell.PlainWidth(hint))/2), y+21, hint, t.Muted, t.Panel, false)
+	c.putStyled(x+max(3, (w-cell.PlainWidth(hint))/2), y+20, hint, t.Muted, t.Panel, false)
 }

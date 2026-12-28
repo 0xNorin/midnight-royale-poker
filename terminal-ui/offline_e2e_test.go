@@ -449,17 +449,14 @@ func TestOfflineBinaryPTYEndToEnd(t *testing.T) {
 			t.Fatalf("did not reach collection screen")
 		}
 		time.Sleep(600 * time.Millisecond)
-		// Open Profile -> see Local mode -> enter Create -> Cancel cleanly -> close Profile!
+		// Open Profile -> see single Start view with Reconnect -> Esc back without any HTTP call!
 		p.Send("p")
-		if !p.WaitOutputContains("LOCAL MODE", 3*time.Second) {
-			t.Fatalf("upgraded install did not show LOCAL MODE in Profile")
+		if !p.WaitOutputContains("Create Profile", 3*time.Second) {
+			t.Fatalf("upgraded install did not open Profile start modal")
 		}
-		p.Send("\t\r") // focus Create new profile (after Resume saved code) -> open Create form
-		if !p.WaitOutputContains("CREATE SAVE CODE", 3*time.Second) {
-			t.Fatalf("upgraded install did not open Create form")
+		if !p.WaitOutputContains("Reconnect", 3*time.Second) {
+			t.Fatalf("upgraded install missing Reconnect button for existing local ID")
 		}
-		p.Send("\x1b") // Cancel back to Local Mode
-		time.Sleep(150 * time.Millisecond)
 		p.Send("\x1b") // Esc back to collection
 		time.Sleep(200 * time.Millisecond)
 		p.QuitCleanly(t)
@@ -500,8 +497,8 @@ func TestOfflineBinaryPTYEndToEnd(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 		p.Send("p")
-		if !p.WaitOutputContains("Unreadable sync setting", 3*time.Second) {
-			t.Fatalf("corrupt-sync: Profile modal did not warn about unreadable sync setting")
+		if !p.WaitOutputContains("Create Profile", 3*time.Second) {
+			t.Fatalf("corrupt-sync: Profile modal did not fall back cleanly to local Start view")
 		}
 		p.Send("\x1b")
 		time.Sleep(150 * time.Millisecond)
@@ -573,23 +570,19 @@ func TestOfflineBinaryPTYEndToEnd(t *testing.T) {
 		if !p.WaitOutputContains("Profile", 3*time.Second) {
 			t.Fatalf("did not reach collection")
 		}
-		p.Send("p") // open Local Mode
-		if !p.WaitOutputContains("Create new profile", 3*time.Second) {
-			t.Fatalf("did not open Local Mode")
+		p.Send("p") // open Profile start (nickname input focused)
+		if !p.WaitOutputContains("Create Profile", 3*time.Second) {
+			t.Fatalf("did not open Profile start view")
 		}
-		p.Send("\r") // open Create form (focus 0 = nickname)
-		if !p.WaitOutputContains("CREATE SAVE CODE", 3*time.Second) {
-			t.Fatalf("did not open Create form")
-		}
-		p.Send("\r") // submit empty nickname -> hits 503
+		p.Send("FAIL503")
+		time.Sleep(80 * time.Millisecond)
+		p.Send("\r") // submit Create -> hits 503
 		if !waitForCondition(3*time.Second, func() bool { return srv.Count("POST", "/api/profile/create") == 1 }) {
 			t.Fatalf("expected POST /api/profile/create; got: %s", srv.Summary())
 		}
 		if !p.WaitOutputContains("Still playing locally", 3*time.Second) {
 			t.Fatalf("did not show local fallback error on 503")
 		}
-		p.Send("\x1b") // back to Local
-		time.Sleep(150 * time.Millisecond)
 		p.Send("\x1b") // close Profile
 		time.Sleep(150 * time.Millisecond)
 		p.QuitCleanly(t)
@@ -612,7 +605,7 @@ func TestOfflineBinaryPTYEndToEnd(t *testing.T) {
 		_ = os.MkdirAll(dataDir, 0o700)
 		_ = os.WriteFile(filepath.Join(dataDir, "adult-content.json"), []byte(`{"version":1,"adult_content_accepted":true}`+"\n"), 0o600)
 
-		// Session 1: Create new profile and explicitly toggle Remember on launch -> On.
+		// Session 1: Create new profile in 1 step -> saves Profile ID & enables auto-sync automatically.
 		p1 := startBinaryInPTY(t, bin, []string{"--reduced-motion"}, isolatedEnv(home, srv.URL()))
 		time.Sleep(350 * time.Millisecond)
 		p1.Send("\r") // Check-in
@@ -624,114 +617,63 @@ func TestOfflineBinaryPTYEndToEnd(t *testing.T) {
 		if !p1.WaitOutputContains("Profile", 3*time.Second) {
 			t.Fatalf("s1: did not reach collection")
 		}
-		p1.Send("p") // Local Mode
-		if !p1.WaitOutputContains("Create new profile", 3*time.Second) {
-			t.Fatalf("s1: did not open Local Mode")
-		}
-		p1.Send("\r") // Create form (focus 0 = input)
-		if !p1.WaitOutputContains("Remember on launch: Off", 3*time.Second) {
-			t.Fatalf("s1: Remember toggle missing")
+		p1.Send("p") // Profile start (nickname focused)
+		if !p1.WaitOutputContains("Create Profile", 3*time.Second) {
+			t.Fatalf("s1: did not open Profile start view")
 		}
 		p1.Send("OPTIN")
-		time.Sleep(80 * time.Millisecond)
-		// Focus order in CreateForm: 0=input, 1=Create, 2=Skip nickname, 3=Remember, 4=Cancel.
-		p1.Send("\t\t\t") // -> focus 3 (Remember)
-		time.Sleep(80 * time.Millisecond)
-		p1.Send("\r") // toggle Remember -> On
-		if !p1.WaitOutputContains("Remember on launch: On", 3*time.Second) {
-			t.Fatalf("s1: Remember toggle did not flip to On")
-		}
-		p1.Send("\t\t\t") // 3 -> 4 -> 0 -> 1 (Create)
 		time.Sleep(80 * time.Millisecond)
 		p1.Send("\r") // Create!
 		if !waitForCondition(3*time.Second, func() bool { return srv.Count("POST", "/api/profile/create") == 1 }) {
 			t.Fatalf("s1: expected POST /api/profile/create; got: %s", srv.Summary())
 		}
-		if !p1.WaitOutputContains("YOUR SAVE CODE", 3*time.Second) {
-			t.Fatalf("s1: did not show YOUR SAVE CODE")
+		if !p1.WaitOutputContains("P R O F I L E   R E A D Y", 3*time.Second) {
+			t.Fatalf("s1: did not show PROFILE READY")
 		}
 		time.Sleep(350 * time.Millisecond) // past reveal quiet gap
-		p1.Send("\t")                      // focus I've saved it
+		p1.Send("\t\t")                    // Copy SSH -> Copy ID -> Done
 		time.Sleep(80 * time.Millisecond)
-		p1.Send("\r") // dismiss code -> Summary
-		time.Sleep(150 * time.Millisecond)
-		p1.Send("\x1b") // close Profile
+		p1.Send("\r") // Done -> closes straight back to collection
 		time.Sleep(150 * time.Millisecond)
 		p1.QuitCleanly(t)
 
-		// Session 2: Relaunch with Remembered sync ON and saved adult-content.json.
+		// Session 2: Relaunch with saved Profile ID.
 		// Must make 0 requests on Opening AND 0 requests while Check-in is shown!
 		srv.ResetCounts()
 		p2 := startBinaryInPTY(t, bin, []string{"--reduced-motion"}, isolatedEnv(home, srv.URL()))
 		time.Sleep(1200 * time.Millisecond)
 		if srv.Total() != 0 {
-			t.Fatalf("s2: remembered sync fired BEFORE clearing opening screen: %s", srv.Summary())
+			t.Fatalf("s2: auto-sync fired BEFORE clearing opening screen: %s", srv.Summary())
 		}
-		// Press Enter -> lands on Check-in (must NOT skip Check-in or start sync yet!).
 		p2.Send("\r")
 		if !p2.WaitOutputContains("C H E C K   I N", 3*time.Second) {
 			t.Fatalf("s2: saved adult-content.json skipped Check-in")
 		}
 		time.Sleep(600 * time.Millisecond)
 		if srv.Total() != 0 {
-			t.Fatalf("s2: remembered sync fired while Check-in was still open: %s", srv.Summary())
+			t.Fatalf("s2: auto-sync fired while Check-in was still open: %s", srv.Summary())
 		}
-		// Confirm Check-in -> clears startup gate -> remembered sync pulls GET /api/profile/snapshot!
 		p2.Send("\r")
 		if !waitForCondition(3*time.Second, func() bool { return srv.Count("GET", "/api/profile/snapshot") == 1 }) {
-			t.Fatalf("s2: remembered sync did not run after Check-in; got: %s", srv.Summary())
+			t.Fatalf("s2: auto-sync did not run after Check-in; got: %s", srv.Summary())
 		}
 		if srv.Count("POST", "/api/profile/create") != 0 {
-			t.Fatalf("s2: remembered sync unexpectedly called create: %s", srv.Summary())
+			t.Fatalf("s2: auto-sync unexpectedly called create: %s", srv.Summary())
 		}
-
-		// Revoke sync via Profile -> Manage -> Turn off sync.
+		// Open Profile Summary -> verify masked SSH & Copy SSH button, then close.
 		p2.Send("p")
-		if !p2.WaitOutputContains("Manage", 3*time.Second) {
-			t.Fatalf("s2: did not open Profile Summary")
+		if !p2.WaitOutputContains("Copy SSH", 3*time.Second) {
+			t.Fatalf("s2: did not open Profile Summary with Copy SSH")
 		}
-		p2.Send("\t\r") // focus Manage -> open Manage
-		if !p2.WaitOutputContains("Turn off sync", 3*time.Second) {
-			t.Fatalf("s2: Manage missing Turn off sync")
-		}
-		// Manage focus order: 0=High scores, 1=Remember, 2=Turn off sync.
-		p2.Send("\t\t\r")
-		if !p2.WaitOutputContains("Online sync turned off", 3*time.Second) {
-			t.Fatalf("s2: Turn off sync confirmation missing")
-		}
-		p2.Send("\x1b") // close Profile
+		p2.Send("\x1b")
 		time.Sleep(150 * time.Millisecond)
-		beforeExit := srv.Total()
 		p2.QuitCleanly(t)
-		if srv.Total() != beforeExit {
-			t.Fatalf("s2: exit after Turn off sync made extra requests: %s", srv.Summary())
-		}
-		// Save Code must still exist on disk after Turn off sync!
 		if _, err := os.Stat(filepath.Join(dataDir, "profile.code")); err != nil {
-			t.Fatalf("s2: Turn off sync deleted profile.code: %v", err)
+			t.Fatalf("s2: profile.code missing on disk: %v", err)
 		}
 
-		// Session 3: Relaunch after revoking sync -> 0 requests even after entering collection!
-		srv.ResetCounts()
-		p3 := startBinaryInPTY(t, bin, []string{"--reduced-motion"}, isolatedEnv(home, srv.URL()))
-		time.Sleep(400 * time.Millisecond)
-		p3.Send("\r") // Check-in
-		if !p3.WaitOutputContains("C H E C K   I N", 3*time.Second) {
-			t.Fatalf("s3: did not reach Check-in")
-		}
-		time.Sleep(350 * time.Millisecond)
-		p3.Send("\r") // collection
-		if !p3.WaitOutputContains("Profile", 3*time.Second) {
-			t.Fatalf("s3: did not reach collection")
-		}
-		time.Sleep(800 * time.Millisecond)
-		p3.QuitCleanly(t)
-		if srv.Total() != 0 {
-			t.Fatalf("s3: relaunch after revoking sync made %d requests: %s", srv.Total(), srv.Summary())
-		}
-
-		// Session 4 & 5: Re-arm profile.sync.json=true, then verify BOTH --offline AND MR_OFFLINE=1 block
-		// remembered sync AND manual High Scores (H) AND manual Profile (P)!
+		// Session 3 & 4: Verify BOTH --offline AND MR_OFFLINE=1 block
+		// auto-sync AND manual High Scores (H) AND manual Profile (P)!
 		_ = os.WriteFile(filepath.Join(dataDir, "profile.sync.json"), []byte(`{"version":1,"sync_enabled":true}`+"\n"), 0o600)
 		for _, tc := range []struct {
 			name string

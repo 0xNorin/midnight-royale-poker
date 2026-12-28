@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -114,6 +115,7 @@ func run() error {
 	flag.StringVar(&c.SavePath, "save-path", "", "override the local save path")
 	offline := flag.Bool("offline", false, "disable all online profile sync and online high score requests (also MR_OFFLINE=1)")
 	profileURL := flag.String("profile-url", "", "override optional online profile & high scores server URL (default https://play.0xnorin.app)")
+	profileID := flag.String("profile", "", "connect to an online Profile ID on launch")
 	check := flag.Bool("validate-assets", false, "validate embedded art and exit without entering terminal")
 	ver := flag.Bool("version", false, "print the version")
 	debugLog := flag.Bool("debug-log", false, "log UI/state transitions and content stages to the app log")
@@ -247,14 +249,35 @@ func run() error {
 		}
 	}
 
+	var cliProfileSnap *profile.Snapshot
+	if strings.TrimSpace(*profileID) != "" {
+		norm, _, err := profile.NormalizeCode(*profileID)
+		if err != nil {
+			return fmt.Errorf("invalid --profile ID (expected %d chars a-z/0-9 without i/l/o/u)", profile.CodeSymbols)
+		}
+		if remoteProf != nil && !offlineMode {
+			lctx, lcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			snap, lerr := remoteProf.LinkExistingDesktop(lctx, norm, true, false)
+			lcancel()
+			if lerr == nil {
+				cliProfileSnap = &snap
+			} else {
+				diag.Printf("profile --profile link skipped: %v", lerr)
+			}
+		}
+	}
+
 	m := ui.New(c, a)
+	if cliProfileSnap != nil {
+		m.MergeProfileSnapshot(*cliProfileSnap)
+	}
 	m.Scroll = max(0, min(72-(*height-4), *scroll))
 	if *closed {
 		m.DrawerOpen = false
 		m.Reveal = 0
 		m.Focus = "art"
 	}
-	eng := audio.NewWithLogger(sound.Files, diag.Errorf)
+	eng := audio.NewWithAmbience(sound.Files, sound.Ambience, diag.Errorf)
 	m.Audio = eng
 	eng.SetEnabled(m.SoundEffects)
 

@@ -18,18 +18,32 @@ func TestSaveCodeGenerationNormalizationAndHashing(t *testing.T) {
 	if len(norm) != CodeSymbols {
 		t.Fatalf("len(norm) = %d, want %d", len(norm), CodeSymbols)
 	}
-	if len(formatted) != 34 || strings.Count(formatted, "-") != 6 {
-		t.Fatalf("unexpected formatted code shape: %q", formatted)
+	if len(formatted) != CodeSymbols || formatted != strings.ToLower(norm) {
+		t.Fatalf("unexpected formatted Profile ID shape: %q (norm=%q)", formatted, norm)
 	}
-	// Accept lowercase, hyphens, spaces.
-	gotNorm, gotFmt, err := NormalizeCode(strings.ToLower(strings.ReplaceAll(formatted, "-", " ")))
-	if err != nil {
-		t.Fatalf("lowercase/space normalization failed: %v", err)
+	// Accept uppercase, hyphens, spaces, and full SSH login commands.
+	for _, variant := range []string{
+		strings.ToUpper(formatted),
+		formatted[:4] + "-" + formatted[4:8] + "-" + formatted[8:12] + "-" + formatted[12:],
+		"ssh " + formatted + "@play.0xnorin.app",
+		"  ssh -t " + formatted + "@play.0xnorin.app  ",
+		formatted + "@play.0xnorin.app",
+	} {
+		gotNorm, gotFmt, err := NormalizeCode(variant)
+		if err != nil {
+			t.Fatalf("NormalizeCode(%q) failed: %v", variant, err)
+		}
+		if gotNorm != norm || gotFmt != formatted {
+			t.Fatalf("NormalizeCode(%q) = (%q, %q), want (%q, %q)", variant, gotNorm, gotFmt, norm, formatted)
+		}
 	}
-	if gotNorm != norm || gotFmt != formatted {
-		t.Fatalf("normalized mismatch: got (%q, %q), want (%q, %q)", gotNorm, gotFmt, norm, formatted)
+	if got := SSHLoginCommand(formatted, "https://play.0xnorin.app/"); got != "ssh "+formatted+"@play.0xnorin.app" {
+		t.Fatalf("SSHLoginCommand = %q", got)
 	}
-	d2, err := HashCode(gotNorm)
+	if masked := MaskCode(formatted); !strings.HasPrefix(masked, formatted[:4]) || !strings.HasSuffix(masked, formatted[12:]) || strings.Contains(masked, formatted[5:10]) {
+		t.Fatalf("MaskCode = %q", masked)
+	}
+	d2, err := HashCode(norm)
 	if err != nil || d2 != digest {
 		t.Fatalf("HashCode mismatch: err=%v", err)
 	}
@@ -39,7 +53,7 @@ func TestSaveCodeGenerationNormalizationAndHashing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if zNorm != strings.Repeat("0", CodeSymbols) || zFmt != "0000-0000-0000-0000-0000-0000-0000" {
+	if zNorm != strings.Repeat("0", CodeSymbols) || zFmt != strings.Repeat("0", CodeSymbols) {
 		t.Fatalf("deterministic code = (%q, %q)", zNorm, zFmt)
 	}
 
@@ -48,17 +62,17 @@ func TestSaveCodeGenerationNormalizationAndHashing(t *testing.T) {
 	badInputs := []string{
 		"",
 		"SHORT",
-		strings.Repeat("A", 27),
-		strings.Repeat("A", 29),
-		strings.Repeat("I", 28), // excluded letter I
-		strings.Repeat("L", 28), // excluded letter L
-		strings.Repeat("O", 28), // excluded letter O
-		strings.Repeat("U", 28), // excluded letter U
+		strings.Repeat("A", 15),
+		strings.Repeat("A", 17),
+		strings.Repeat("I", 16), // excluded letter I
+		strings.Repeat("L", 16), // excluded letter L
+		strings.Repeat("O", 16), // excluded letter O
+		strings.Repeat("U", 16), // excluded letter U
 		formatted + "\n",        // multi-line paste
 		formatted + "\r",
-		strings.Repeat("A", 65), // exceeds 64-byte raw paste cap
-		strings.Repeat("a", 64), // 64-hex digest must never be accepted
-		"0000-0000-0000-0000-0000-0000-000\x1b",
+		strings.Repeat("A", 129), // exceeds raw paste cap
+		strings.Repeat("a", 64),  // 64-hex digest must never be accepted
+		"000000000000000\x1b",
 	}
 	for _, bad := range badInputs {
 		if _, _, err := NormalizeCode(bad); !errors.Is(err, ErrInvalidCode) {

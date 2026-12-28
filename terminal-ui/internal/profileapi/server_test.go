@@ -74,7 +74,7 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
 		t.Fatal(err)
 	}
-	if created.SaveCode == "" || created.Snapshot.Nickname != "RETRO_64" || created.Snapshot.Public {
+	if created.SaveCode == "" || created.Snapshot.Nickname != "RETRO_64" || !created.Snapshot.Public {
 		t.Fatalf("unexpected create response: %+v", created)
 	}
 
@@ -105,7 +105,21 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 		t.Fatalf("sync status = %d, want 200", syncResp.StatusCode)
 	}
 
-	// 3. While profile is still private (default), /api/highscores MUST NOT publish it!
+	// 3. Switch visibility to Private via PATCH /api/profile/visibility and verify
+	//    it does NOT leak to /api/highscores while private.
+	privBody, _ := json.Marshal(visibilityRequest{Public: false})
+	reqPriv, _ := http.NewRequest(http.MethodPatch, api.BaseURL()+"/api/profile/visibility", bytes.NewReader(privBody))
+	reqPriv.Header.Set("Authorization", "Bearer "+created.SaveCode)
+	reqPriv.Header.Set("Content-Type", "application/json")
+	privResp, err := client.Do(reqPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privResp.Body.Close()
+	if privResp.StatusCode != http.StatusOK {
+		t.Fatalf("private visibility status = %d, want 200", privResp.StatusCode)
+	}
+
 	hsResp1, err := client.Get(api.BaseURL() + "/api/highscores")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +134,7 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 		t.Fatalf("private profile leaked to /api/highscores: %+v", hs1)
 	}
 
-	// 4. Opt into public leaderboard via PATCH /api/profile/visibility.
+	// 4. Opt back into public leaderboard via PATCH /api/profile/visibility.
 	visBody, _ := json.Marshal(visibilityRequest{Public: true})
 	reqVis, _ := http.NewRequest(http.MethodPatch, api.BaseURL()+"/api/profile/visibility", bytes.NewReader(visBody))
 	reqVis.Header.Set("Authorization", "Bearer "+created.SaveCode)

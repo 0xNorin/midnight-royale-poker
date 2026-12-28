@@ -27,20 +27,28 @@ func TestAlignedBettingControls(t *testing.T) {
 		m := bettingControlsFixture(t)
 		m.resize(size[0], size[1])
 		plus, minus, check := guiHit(t, m, "bet-plus"), guiHit(t, m, "bet-minus"), guiHit(t, m, "action:1")
-		if plus.Y != check.Y || minus.Y != check.Y || plus.X+plus.W+1 != minus.X || check.X+check.W+3 != plus.X || minus.X+minus.W != m.W-4 {
+		help, drawerBtn := guiHit(t, m, "help"), guiHit(t, m, "drawer")
+		if plus.Y != check.Y || minus.Y != check.Y || plus.X+plus.W+1 != minus.X || check.X+check.W+3 != plus.X {
 			t.Fatalf("wrong row/order/gaps: %+v %+v %+v", plus, minus, check)
+		}
+		if plus.H != 2 || minus.H != 2 || check.H != 2 {
+			t.Fatalf("expected 2-row Arcade Keycaps: plus=%+v minus=%+v check=%+v", plus, minus, check)
+		}
+		if check.Y+check.H >= help.Y || plus.Y+plus.H >= drawerBtn.Y {
+			t.Fatalf("poker action buttons must leave a safety barrier above footer: check=%+v help=%+v drawer=%+v", check, help, drawerBtn)
 		}
 		text := ansi.Strip(m.render().String())
 		if strings.Count(text, "Bet 50") != 1 || strings.Contains(text, "All-in") {
 			t.Fatal("duplicate bet label or obsolete All-in")
 		}
 		before := m.Game.Token()
-		m.mouse(tea.Mouse{X: plus.X, Y: plus.Y, Button: tea.MouseLeft}, false)
+		// Click the lower row (Y+1) of the 2-row keycap to verify full 2-row hitbox.
+		m.mouse(tea.Mouse{X: plus.X + 1, Y: plus.Y + 1, Button: tea.MouseLeft}, false)
 		if m.BetAmount != 100 || m.Game.Token() != before {
 			t.Fatal("plus click did not adjust only")
 		}
 		minus = guiHit(t, m, "bet-minus")
-		m.mouse(tea.Mouse{X: minus.X, Y: minus.Y, Button: tea.MouseLeft}, false)
+		m.mouse(tea.Mouse{X: minus.X + 1, Y: minus.Y + 1, Button: tea.MouseLeft}, false)
 		if m.BetAmount != 50 || m.Game.Token() != before {
 			t.Fatal("minus click did not adjust only")
 		}
@@ -141,7 +149,7 @@ func TestBetAdjustmentsFollowLastAction(t *testing.T) {
 			m.resize(size[0], size[1])
 			last := len(m.actions()) - 1
 			a, p, n := guiHit(t, m, fmt.Sprintf("action:%d", last)), guiHit(t, m, "bet-plus"), guiHit(t, m, "bet-minus")
-			if a.X+a.W+3 != p.X || p.X+p.W+1 != n.X || n.X+n.W != m.W-4 {
+			if a.X+a.W+3 != p.X || p.X+p.W+1 != n.X || a.H != 2 || p.H != 2 || n.H != 2 || n.X+n.W >= m.W-4 {
 				t.Fatalf("raising=%t action=%+v plus=%+v minus=%+v", raising, a, p, n)
 			}
 			m.Focus = "actions"

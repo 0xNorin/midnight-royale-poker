@@ -28,7 +28,7 @@ func addTestPlayer(t *testing.T, client *http.Client, baseURL, ip, nickname stri
 	}
 	createBody, err := json.Marshal(createRequest{
 		Nickname: nickname,
-		Public:   public,
+		Public:   &public,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestHighScoresAPIAndSQLiteUnchangedByArcadeSeeds(t *testing.T) {
 			t.Fatalf("highscores.html must not contain %q label", forbidden)
 		}
 	}
-	if !strings.Contains(html, `id="join-note"`) || !strings.Contains(html, "Profile → Manage") || !strings.Contains(html, "/save-codes/") {
+	if !strings.Contains(html, `id="join-note"`) || !strings.Contains(html, "<b>Profile</b>") || !strings.Contains(html, "/save-codes/") {
 		t.Fatalf("highscores.html missing persistent join instruction")
 	}
 }
@@ -467,5 +467,110 @@ console.log('ALL_JS_PRESENTATION_ASSERTIONS_PASSED');
 	}
 	if !strings.Contains(string(out), "ALL_JS_PRESENTATION_ASSERTIONS_PASSED") {
 		t.Fatalf("unexpected JS harness output: %s", string(out))
+	}
+}
+
+func TestHighScoresWebAndTerminalSeedParity(t *testing.T) {
+	html := string(highscoresHTML)
+	start := strings.Index(html, "const SEED_SCORE_VERSION = 1;")
+	end := strings.Index(html, "const tabs = byId('tabs')")
+	if start == -1 || end == -1 || end <= start {
+		t.Fatalf("could not locate presentation block in highscores.html")
+	}
+	prodSnippet := html[start:end]
+
+	// Pure-Go verification: every collection's empty-board terminal seeds must
+	// match ARCADE_SEEDS in highscores.html in exact order and score.
+	for _, col := range []ui.CollectionID{
+		ui.CollectionGrandRivieraHotel,
+		ui.CollectionAzurePalmsResort,
+		ui.CollectionStarlightLodge,
+	} {
+		marker := fmt.Sprintf("'%s': Object.freeze([", string(col))
+		idx := strings.Index(prodSnippet, marker)
+		if idx < 0 {
+			t.Fatalf("missing ARCADE_SEEDS block for %s in highscores.html", col)
+		}
+		block := prodSnippet[idx+len(marker):]
+		closeIdx := strings.Index(block, "]),")
+		if closeIdx < 0 {
+			t.Fatalf("unterminated ARCADE_SEEDS block for %s", col)
+		}
+		block = block[:closeIdx]
+		got := ui.HighScoresDisplayEntries(ui.CollectionHighScores{
+			ID:         col,
+			RosterSize: 12,
+			MaxScore:   120000,
+		}, progress.RoyalScoreVersion)
+		if len(got) != 10 {
+			t.Fatalf("%s: got %d seeds, want 10", col, len(got))
+		}
+		pos := 0
+		for i, e := range got {
+			needle := fmt.Sprintf("{ nickname: '%s', total: %d }", e.Nickname, e.Total)
+			found := strings.Index(block[pos:], needle)
+			if found < 0 {
+				t.Fatalf("%s row %d (%s): missing in highscores.html ARCADE_SEEDS", col, i+1, needle)
+			}
+			pos += found + len(needle)
+		}
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+
+	type jsEntry struct {
+		Rank     int    `json:"rank"`
+		Nickname string `json:"nickname"`
+		Total    int    `json:"total"`
+	}
+	cases := []struct {
+		name string
+		col  ui.CollectionID
+		real []ui.HighScoreEntry
+	}{
+		{"grand-empty", ui.CollectionGrandRivieraHotel, nil},
+		{"azure-empty", ui.CollectionAzurePalmsResort, nil},
+		{"starlight-empty", ui.CollectionStarlightLodge, nil},
+		{"grand-tie-and-top", ui.CollectionGrandRivieraHotel, []ui.HighScoreEntry{
+			{Rank: 1, Nickname: "NORIN", Total: 118500},
+			{Rank: 2, Nickname: "TIED1", Total: 10000},
+			{Rank: 2, Nickname: "TIED2", Total: 10000},
+		}},
+	}
+	for _, tc := range cases {
+		rawReal := make([]jsEntry, len(tc.real))
+		for i, e := range tc.real {
+			rawReal[i] = jsEntry{Rank: e.Rank, Nickname: e.Nickname, Total: e.Total}
+		}
+		realJSON, _ := json.Marshal(rawReal)
+		script := fmt.Sprintf(`%s
+const col = { id: %q, name: "col", roster_size: 12, max_score: 120000, entries: %s };
+console.log(JSON.stringify(buildDisplayEntries(col, 1).slice(0, 10)));
+`, prodSnippet, string(tc.col), string(realJSON))
+		out, err := exec.Command(nodeBin, "-e", script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: node failed: %v\n%s", tc.name, err, string(out))
+		}
+		var webTop []jsEntry
+		if err := json.Unmarshal(out, &webTop); err != nil {
+			t.Fatalf("%s: parse node json: %v\n%s", tc.name, err, string(out))
+		}
+		termTop := ui.HighScoresDisplayEntries(ui.CollectionHighScores{
+			ID:         tc.col,
+			RosterSize: 12,
+			MaxScore:   120000,
+			Entries:    tc.real,
+		}, progress.RoyalScoreVersion)
+		if len(termTop) != len(webTop) {
+			t.Fatalf("%s: len mismatch term=%d web=%d", tc.name, len(termTop), len(webTop))
+		}
+		for i := range webTop {
+			if termTop[i].Rank != webTop[i].Rank || termTop[i].Nickname != webTop[i].Nickname || termTop[i].Total != webTop[i].Total {
+				t.Fatalf("%s row %d mismatch: term=%+v web=%+v", tc.name, i, termTop[i], webTop[i])
+			}
+		}
 	}
 }

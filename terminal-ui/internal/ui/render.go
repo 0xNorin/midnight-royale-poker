@@ -147,18 +147,18 @@ func (m *Model) footer(c *Canvas, t Theme) {
 		}
 		x := m.W - 2
 		x -= len(" F1: Help ")
-		c.button(x, y, "F1: Help", "help", false, t)
+		c.drawCalmFooterButton(x, y, "F1: Help", "help", false, t)
 		x -= 2
 		x -= len(space) + 2
-		c.button(x, y, space, "drawer", false, t)
+		c.drawCalmFooterButton(x, y, space, "drawer", false, t)
 	} else if m.Screen == "game" && m.Phase == "victory" {
 		vLabel := "Esc/Space: Menu"
 		x := m.W - 2
 		x -= len(" F1: Help ")
-		c.button(x, y, "F1: Help", "help", false, t)
+		c.drawCalmFooterButton(x, y, "F1: Help", "help", false, t)
 		x -= 2
 		x -= len(vLabel) + 2
-		c.button(x, y, vLabel, "victory-menu", false, t)
+		c.drawCalmFooterButton(x, y, vLabel, "victory-menu", false, t)
 	} else {
 		m.helpControl(c, t, false)
 	}
@@ -192,46 +192,280 @@ func (m *Model) footer(c *Canvas, t Theme) {
 	}
 }
 
-// resizeHint renders a compact, welcoming message when the terminal is
-// below the minimum 100x35. The whole block is centered horizontally and
-// vertically; on extremely small windows it collapses to a minimal
-// instruction instead of clipping. It recenters on every resize event.
+// resizeHint renders a welcoming frameless Amiga resize screen when the
+// terminal is below the minimum 100x35. On typical default terminal sizes
+// (e.g. 80x24, 83x34, 120x30) the 100% SFW winking Check-in concierge stands
+// directly on the subtle 4x4 Bayer wallpaper at maximum crisp size alongside
+// live WIDTH/HEIGHT gauges; on smaller windows it collapses smoothly without
+// clipping and recenters on every resize event.
 func (m *Model) resizeHint(c *Canvas, t Theme) {
 	w, h := m.W, m.H
-	type line struct {
-		text  string
-		color string
-		bold  bool
+	if w <= 0 || h <= 0 {
+		return
 	}
-	var lines []line
-	if w < 30 || h < 10 {
-		lines = []line{
-			{"MIDNIGHT ROYALE", t.Accent, true},
-			{"Resize the terminal to continue", t.Text, false},
-			{fmt.Sprintf("Current: %d × %d · Q: Quit", w, h), t.Muted, false},
+
+	// Ultra-tiny fallback (< 44 cols or < 12 rows): minimal centered text.
+	if w < 44 || h < 12 {
+		type line struct {
+			text  string
+			color string
+			bold  bool
 		}
+		var lines []line
+		if w < 30 || h < 10 {
+			lines = []line{
+				{"MIDNIGHT ROYALE", t.Accent, true},
+				{"Resize the terminal to continue", t.Text, false},
+				{fmt.Sprintf("Current: %d × %d · Q: Quit", w, h), t.Hot, false},
+			}
+			if m.Config.ASCII {
+				lines[2].text = fmt.Sprintf("Current: %d x %d - Q: Quit", w, h)
+			}
+		} else {
+			lines = []line{
+				{"MIDNIGHT ROYALE", t.Accent, true},
+				{"Resize the terminal to continue", t.Text, false},
+				{"Minimum: 100 columns × 35 rows", t.Muted, false},
+				{fmt.Sprintf("Current: %d × %d · Q: Quit", w, h), t.Hot, false},
+			}
+			if m.Config.ASCII {
+				lines[2].text = "Minimum: 100 columns x 35 rows"
+				lines[3].text = fmt.Sprintf("Current: %d x %d - Q: Quit", w, h)
+			}
+		}
+		contentW := min(44, max(20, w-4))
+		var rendered []string
+		for _, ln := range lines {
+			for _, part := range strings.Split(ansi.Wrap(ln.text, contentW, ""), "\n") {
+				rendered = append(rendered, paint(part, ln.color, t.BG, ln.bold))
+			}
+		}
+		startY := max(0, (h-len(rendered))/2)
+		for i, r := range rendered {
+			x := max(0, (w-ansi.StringWidth(r))/2)
+			c.put(x, startY+i, r)
+		}
+		return
+	}
+
+	wp := collectionWallpaper(CollectionGrandRivieraHotel)
+	if !m.Config.ASCII {
+		c.drawBayerWallpaper(0, h-1, wp)
+	}
+
+	// Subtle outer corner drag cues right at the viewport corners.
+	if !m.Config.ASCII {
+		cueColor := cell.Hex("#7E6B52")
+		c.putStyledOverWallpaper(1, 0, "↖", cueColor, wp, cell.Hex(t.BG), false)
+		c.putStyledOverWallpaper(w-2, 0, "↗", cueColor, wp, cell.Hex(t.BG), false)
+		c.putStyledOverWallpaper(1, h-1, "↙", cueColor, wp, cell.Hex(t.BG), false)
+		c.putStyledOverWallpaper(w-2, h-1, "↘", cueColor, wp, cell.Hex(t.BG), false)
+	}
+
+	// Pick largest clean even portrait side that leaves room for the right-hand
+	// text column (>= 39 cols) and the 1-row gold counter rail beneath her.
+	const (
+		minCols = 100
+		minRows = 35
+	)
+	var portraitSide int
+	hasSprite := !m.Config.ASCII && m.Assets != nil && m.Assets.CheckIn != nil && m.Assets.CheckIn.Sprite(56) != nil
+	if hasSprite && w >= 72 && h >= 17 {
+		maxByW := w - 43 // leaves >= 39 cols text + gap + margins (zero truncation)
+		maxByH := (h - 3) * 2
+		side := min(60, min(maxByW, maxByH))
+		side &^= 1 // even
+		if side >= 28 {
+			portraitSide = side
+		}
+	}
+
+	goldHex := "#DDB979"
+	brightGoldHex := "#FFE1A1"
+	creamHex := "#F3EDDE"
+	mutedHex := "#ABA6B7"
+	goodHex := "#6BE8AA"
+	needHex := "#F692B5"
+
+	// Horizontal & vertical layout: center [portrait + gap + text] above the
+	// antique-brass reception counter rail so she appears behind the desk.
+	tx, tw := 2, w-4
+	contentH := 12
+	if h < 15 {
+		contentH = 11
+	}
+	sy := max(1, (h-contentH)/2)
+
+	if portraitSide > 0 {
+		pRows := portraitSide / 2
+		gap := 2
+		if w < 88 {
+			gap = 1
+		}
+		textColW := min(43, max(39, w-portraitSide-gap-3))
+		groupW := portraitSide + gap + textColW
+		gx := max(1, (w-groupW)/2)
+		py := max(1, (h-(pRows+1))/2)
+		deskY := py + pRows
+
+		// Choose the closest native sprite >= portraitSide for crisp scaling.
+		sp := m.Assets.CheckIn.Sprite(56)
+		if portraitSide > 56 {
+			if sp60 := m.Assets.CheckIn.Sprite(60); sp60 != nil {
+				sp = sp60
+			}
+		}
+		sp.DrawScaledTransparent(c.Cells, c.W, c.H, gx, py, portraitSide, 4)
+
+		// Antique-brass & mahogany hotel counter rail sweeping cleanly below
+		// her silhouette with specular highlights and a soft translucent shadow.
+		if deskY < h-1 {
+			lineX := 2
+			lineW := max(4, w-4)
+			row := c.row(deskY)
+			for i := range lineW {
+				xx := lineX + i
+				topBrass := cell.Hex("#DFB65C")
+				botWood := cell.Hex("#58301A")
+				switch {
+				case i == 0 || i == lineW-1:
+					topBrass = cell.Hex("#8E642E")
+					botWood = cell.Hex("#3E1E12")
+				case i == 2 || i == 3 || i == lineW-4 || i == lineW-3:
+					topBrass = cell.Hex("#FEE894")
+					botWood = cell.Hex("#764622")
+				case lineW >= 40 && (i%20 == 10 || i%20 == 11):
+					topBrass = cell.Hex("#F6D67A")
+				}
+				row[xx] = cell.Cell{Rune: '▀', FG: topBrass, BG: botWood}
+			}
+			if deskY+1 < h-1 {
+				c.darkenRect(lineX+1, deskY+1, max(0, lineW-2), 1, 45, 100)
+			}
+		}
+
+		tx = gx + portraitSide + gap
+		tw = min(textColW, w-1-tx)
+		// Vertically center the text column cleanly above the gold counter rail.
+		sy = py + max(0, (pRows-contentH)/2)
 	} else {
-		lines = []line{
-			{"MIDNIGHT ROYALE", t.Accent, true},
-			{m.sym("↔", "<->") + "  A little more room  " + m.sym("↕", "|"), t.Hot, true},
-			{"Drag the window edges or maximize it to enter the night.", t.Text, false},
-			{"Minimum: 100 columns × 35 rows", t.Muted, false},
-			{fmt.Sprintf("Current: %d × %d", w, h), t.Muted, false},
-			{"Q: Quit", t.Hot, true},
-		}
+		tw = min(46, w-4)
+		tx = (w - tw) / 2
 	}
-	// Preferred content width ~54 columns, constrained by the viewport.
-	contentW := min(54, max(20, w-6))
-	var rendered []string
-	for _, ln := range lines {
-		for _, part := range strings.Split(ansi.Wrap(ln.text, contentW, ""), "\n") {
-			rendered = append(rendered, paint(part, ln.color, t.BG, ln.bold))
+
+	bgFallback := cell.Hex(t.BG)
+	putText := func(x, y int, s, fg string, bold bool) {
+		if y < 0 || y >= h || x < 0 || x >= w {
+			return
 		}
+		limit := min(w, tx+tw) - x
+		if limit <= 0 {
+			return
+		}
+		if cell.PlainWidth(s) > limit {
+			s = ansi.Truncate(s, limit, "")
+		}
+		c.putStyledOverWallpaper(x, y, s, cell.Hex(fg), wp, bgFallback, bold)
 	}
-	startY := max(0, (h-len(rendered))/2)
-	for i, r := range rendered {
-		x := max(0, (w-ansi.StringWidth(r))/2)
-		c.put(x, startY+i, r)
+	centerText := func(y int, s, fg string, bold bool) {
+		sw := cell.PlainWidth(s)
+		if sw > tw {
+			s = ansi.Truncate(s, tw, "")
+			sw = cell.PlainWidth(s)
+		}
+		putText(tx+(tw-sw)/2, y, s, fg, bold)
+	}
+
+	// Header + divider.
+	header := m.sym("✦  MIDNIGHT ROYALE  ✦", "* MIDNIGHT ROYALE *")
+	if cell.PlainWidth(header) > tw {
+		header = "MIDNIGHT ROYALE"
+	}
+	centerText(sy, header, brightGoldHex, true)
+
+	divW := min(26, max(10, tw-8))
+	halfDiv := max(3, (divW-3)/2)
+	divGlyph := m.sym("─", "-")
+	divMid := m.sym(" ♦ ", " * ")
+	divider := strings.Repeat(divGlyph, halfDiv) + divMid + strings.Repeat(divGlyph, halfDiv)
+	centerText(sy+1, divider, goldHex, false)
+
+	// Concierge quote (Option C, adapting wider/taller dynamically).
+	quote1 := `"Relax — size isn't everything."`
+	if m.Config.ASCII {
+		quote1 = `"Relax - size isn't everything."`
+	}
+	quote2 := "Just stretch the window a little wider."
+	if w >= minCols && h < minRows {
+		quote2 = "Just pull the window a little taller."
+	}
+	centerText(sy+3, quote1, creamHex, true)
+	centerText(sy+4, quote2, mutedHex, false)
+
+	// Live WIDTH and HEIGHT gauges.
+	barW := min(14, max(8, tw-22))
+	drawGauge := func(y int, label string, cur, want int, dirSym string) {
+		ok := cur >= want
+		n := 0
+		if ok {
+			n = barW
+		} else if want > 0 && cur > 0 {
+			n = min(barW-1, (cur*barW+want/2)/want)
+			if n < 1 {
+				n = 1
+			}
+		}
+		fGlyph, eGlyph := m.sym("█", "#"), m.sym("░", "-")
+		filled := strings.Repeat(fGlyph, n)
+		empty := strings.Repeat(eGlyph, barW-n)
+		statusSym := dirSym
+		barColor := needHex
+		numColor := brightGoldHex
+		if ok {
+			statusSym = m.sym("✓", "OK")
+			barColor = goodHex
+			numColor = goodHex
+		}
+		statStr := fmt.Sprintf("%3d/%-3d", cur, want)
+		totalW := 6 + 2 + barW + 2 + len(statStr) + 2 + cell.PlainWidth(statusSym)
+		gx := tx + max(0, (tw-totalW)/2)
+		putText(gx, y, fmt.Sprintf("%-6s", label), mutedHex, true)
+		putText(gx+8, y, filled, barColor, false)
+		if n < barW {
+			putText(gx+8+n, y, empty, "#433C56", false)
+		}
+		putText(gx+8+barW+2, y, statStr, numColor, true)
+		putText(gx+8+barW+2+len(statStr)+2, y, statusSym, barColor, true)
+	}
+
+	gaugeY := sy + 6
+	drawGauge(gaugeY, "WIDTH", w, minCols, m.sym("↔", "<>"))
+	drawGauge(gaugeY+1, "HEIGHT", h, minRows, m.sym("↕", "^v"))
+
+	minRow := gaugeY + 3
+	if contentH == 11 {
+		minRow = gaugeY + 2
+	}
+	minText := "Minimum: 100 columns × 35 rows"
+	if m.Config.ASCII {
+		minText = "Minimum: 100 columns x 35 rows"
+	}
+	centerText(minRow, minText, mutedHex, false)
+
+	footerY := minRow + 2
+	if footerY >= h-1 {
+		footerY = h - 2
+	}
+	sep := m.sym("·", "-")
+	hintLeft := "Drag edges " + sep + " Maximize " + sep + " "
+	quitText := "Q: Quit"
+	footW := cell.PlainWidth(hintLeft) + len(quitText)
+	if footW <= tw {
+		fx := tx + (tw-footW)/2
+		putText(fx, footerY, hintLeft, mutedHex, false)
+		putText(fx+cell.PlainWidth(hintLeft), footerY, quitText, needHex, true)
+	} else {
+		centerText(footerY, quitText, needHex, true)
 	}
 }
 
@@ -640,10 +874,14 @@ func (m *Model) cardLabel(i int, t Theme) (string, string) {
 	return "", t.Muted
 }
 func (m *Model) picker(c *Canvas, t Theme) {
+	wp := collectionWallpaper(m.SelectedCollection)
+	c.drawBayerWallpaper(2, m.H-2, wp)
+	bgFallback := cell.Hex(t.BG)
+
 	heading, sub := "Choose your opponent", "A seat is waiting for you."
 	headingY, top := m.collectionBadge(c, t)
-	c.centerStyled(headingY, heading, t.Accent, t.BG, true)
-	c.centerStyled(headingY+1, sub, t.Muted, t.BG, false)
+	c.centerStyledOverWallpaper(headingY, heading, cell.Hex(t.Accent), wp, bgFallback, true)
+	c.centerStyledOverWallpaper(headingY+1, sub, cell.Hex(t.Muted), wp, bgFallback, false)
 	per := m.perPage()
 	page := m.selectedIndex() / per
 	roster := m.roster()
@@ -660,55 +898,101 @@ func (m *Model) picker(c *Canvas, t Theme) {
 	m.centeredSelectorFooter(c, top+tileH+1, t, m.selectButtons(), func(i int) bool { return m.SelectFocus == i+1 })
 }
 
+// collectionLayout computes the vertically centered row coordinates for the
+// Collection Selection screen inside rows [2 .. m.H-2] so tall terminals stay
+// balanced like Check-in and the Resize screen while 100x35 stays compact.
+func (m *Model) collectionLayout() (statusY, artY, navY int) {
+	_, hasHS := m.collectionHighScoreLine()
+	hsH := 0
+	if hasHS {
+		hsH = 1
+	}
+	navRows := 1
+	navGap := 0
+	if !m.Config.ASCII && m.H >= 38 {
+		navRows = 2
+		navGap = 2 // 1-row drop shadow + 1-row breathing space before 2-row Arcade Keycaps
+	} else if m.H >= 37 {
+		navGap = 1
+	}
+	bandTop := 2
+	bandH := max(1, m.H-3) // rows [2 .. m.H-2] inclusive
+	blockH := hsH + collectionRows + navGap + navRows
+	topY := bandTop + max(0, (bandH-blockH)/2)
+	if !hasHS && m.H <= 36 {
+		// Preserve classic 1-row breathing gap above the frame at minimum 100x35.
+		topY = 3
+	}
+	statusY = topY
+	artY = topY + hsH
+	navY = artY + collectionRows + navGap
+	maxNavY := m.H - 1 - navRows
+	if navY > maxNavY {
+		navY = maxNavY
+	}
+	return statusY, artY, navY
+}
+
 // collection renders the collection-selection screen: one framed artwork at a
-// time, centred horizontally in the viewport, with a status marker above for
-// unreleased collections and a compact navigation row just above the footer.
-// The collection title lives on a nameplate overlaid on the artwork itself.
+// time, centred horizontally and vertically in the viewport over a subtle
+// collection-matched Amiga Bayer diagonal dither, with a status marker above
+// and adaptive navigation controls below.
 func (m *Model) collectionScreen(c *Canvas, t Theme) {
 	col := m.collection()
-	m.collectionStatus(c, 2, t)
+	wp := collectionWallpaper(m.SelectedCollection)
+	c.drawBayerWallpaper(2, m.H-2, wp)
+	statusY, artY, navY := m.collectionLayout()
+	m.collectionStatus(c, statusY, t)
 
 	if art := m.collectionArt(col.Art); art != nil {
 		x := (m.W - collectionColumns) / 2
-		c.art(x+1, 4, art, 0, art.Height)
-		m.collectionFrame(c, x, 3, collectionColumns, collectionRows, t)
-		m.collectionPlaque(c, x, 3, collectionColumns, collectionRows, t)
-		c.hit("collection-art", x, 3, collectionColumns, collectionRows)
-		m.collectionArrows(c, x, 3, collectionColumns, collectionRows, t)
+		c.art(x+1, artY+1, art, 0, art.Height)
+		m.collectionFrame(c, x, artY, collectionColumns, collectionRows, t)
+		m.collectionPlaque(c, x, artY, collectionColumns, collectionRows, t)
+		c.hit("collection-art", x, artY, collectionColumns, collectionRows)
+		m.collectionArrows(c, x, artY, collectionColumns, collectionRows, t)
 	} else {
-		c.centerStyled(17, "Artwork unavailable", t.Muted, t.BG, false)
+		c.centerStyledOverWallpaper(artY+collectionRows/2, "Artwork unavailable", cell.Hex(t.Muted), wp, cell.Hex(t.BG), false)
 	}
-	m.collectionNav(c, m.H-2, t)
+	m.collectionNav(c, navY, t)
 }
 
 // collectionStatus renders the completed-collection high score above the artwork.
 func (m *Model) collectionStatus(c *Canvas, y int, t Theme) {
 	if hs, ok := m.collectionHighScoreLine(); ok {
-		c.centerStyled(y, hs, t.Muted, t.BG, false)
+		wp := collectionWallpaper(m.SelectedCollection)
+		c.centerStyledOverWallpaper(y, hs, cell.Hex(t.Muted), wp, cell.Hex(t.BG), false)
 	}
 }
 
-// collectionFrame draws the frame around the artwork in the collection's accent.
+// collectionFrame draws the Stil A riveted mahogany & antique-brass frame
+// around the artwork using the exact 1-cell border footprint (94x30) so 100x35
+// minimum viewports never clip.
 func (m *Model) collectionFrame(c *Canvas, ax, ay, aw, ah int, t Theme) {
-	gold := t.Accent
-	c.putStyled(ax, ay, "╭", gold, t.BG, false)
-	c.putRepeat(ax+1, ay, '─', aw-2, gold, t.BG, false)
-	c.putStyled(ax+aw-1, ay, "╮", gold, t.BG, false)
-	c.putStyled(ax, ay+ah-1, "╰", gold, t.BG, false)
-	c.putRepeat(ax+1, ay+ah-1, '─', aw-2, gold, t.BG, false)
-	c.putStyled(ax+aw-1, ay+ah-1, "╯", gold, t.BG, false)
-	for i := 1; i < ah-1; i++ {
-		c.putStyled(ax, ay+i, "│", gold, t.BG, false)
-		c.putStyled(ax+aw-1, ay+i, "│", gold, t.BG, false)
+	if m.Config.ASCII {
+		gold := t.Accent
+		c.putStyled(ax, ay, "+", gold, t.BG, false)
+		c.putRepeat(ax+1, ay, '-', aw-2, gold, t.BG, false)
+		c.putStyled(ax+aw-1, ay, "+", gold, t.BG, false)
+		c.putStyled(ax, ay+ah-1, "+", gold, t.BG, false)
+		c.putRepeat(ax+1, ay+ah-1, '-', aw-2, gold, t.BG, false)
+		c.putStyled(ax+aw-1, ay+ah-1, "+", gold, t.BG, false)
+		for i := 1; i < ah-1; i++ {
+			c.putStyled(ax, ay+i, "|", gold, t.BG, false)
+			c.putStyled(ax+aw-1, ay+i, "|", gold, t.BG, false)
+		}
+		return
 	}
+	c.drawStilAFrame(ax, ay, aw, ah, amigaFrameOpts{
+		Accent:     cell.Hex(t.Accent),
+		DropShadow: m.W >= 102 && m.H >= 37,
+		PixelRail:  true,
+	})
 }
 
 // collectionPlaque draws the vintage hotel nameplate overlaid on the centre of
-// the framed artwork. It is terminal text (never baked into the ANSI), framed
-// in the same gold as the artwork border, with a solid dark background that
-// fully covers the image cells beneath it. The plaque is a fixed size derived
-// from the longest title, so every collection shares identical dimensions and
-// the overlay never shifts or leaves residue when switching collections.
+// the framed artwork with a Stil A mahogany & brass frame and translucent
+// darkened shadow over the painting beneath it.
 func (m *Model) collectionPlaque(c *Canvas, ax, ay, aw, ah int, t Theme) {
 	title, subtitle := m.collection().PlaqueTitle()
 	const padX, padY = 2, 1
@@ -718,29 +1002,61 @@ func (m *Model) collectionPlaque(c *Canvas, ax, ay, aw, ah int, t Theme) {
 
 	px := ax + (aw-pw)/2
 	py := ay + (ah-ph)/2
-	gold, bg := t.Accent, t.BG
+	if m.Config.ASCII {
+		gold, bg := t.Accent, t.BG
+		c.putStyled(px, py, "+", gold, bg, false)
+		c.putRepeat(px+1, py, '-', pw-2, gold, bg, false)
+		c.putStyled(px+pw-1, py, "+", gold, bg, false)
+		c.putStyled(px, py+1, "|", gold, bg, false)
+		c.putRepeat(px+1, py+1, ' ', pw-2, gold, bg, false)
+		c.putStyled(px+pw-1, py+1, "|", gold, bg, false)
+		drawPlaqueTextRow(c, px, py+2, title, inner, padX, gold, bg, true)
+		drawPlaqueTextRow(c, px, py+3, subtitle, inner, padX, gold, bg, true)
+		c.putStyled(px, py+4, "|", gold, bg, false)
+		c.putRepeat(px+1, py+4, ' ', pw-2, gold, bg, false)
+		c.putStyled(px+pw-1, py+4, "|", gold, bg, false)
+		c.putStyled(px, py+5, "+", gold, bg, false)
+		c.putRepeat(px+1, py+5, '-', pw-2, gold, bg, false)
+		c.putStyled(px+pw-1, py+5, "+", gold, bg, false)
+		return
+	}
 
-	c.putStyled(px, py, "╭", gold, bg, false)
-	c.putRepeat(px+1, py, '─', pw-2, gold, bg, false)
-	c.putStyled(px+pw-1, py, "╮", gold, bg, false)
-	c.putStyled(px, py+1, "│", gold, bg, false)
-	c.putRepeat(px+1, py+1, ' ', pw-2, gold, bg, false)
-	c.putStyled(px+pw-1, py+1, "│", gold, bg, false)
-	drawPlaqueTextRow(c, px, py+2, title, inner, padX, gold, bg)
-	drawPlaqueTextRow(c, px, py+3, subtitle, inner, padX, gold, bg)
-	c.putStyled(px, py+4, "│", gold, bg, false)
-	c.putRepeat(px+1, py+4, ' ', pw-2, gold, bg, false)
-	c.putStyled(px+pw-1, py+4, "│", gold, bg, false)
-	c.putStyled(px, py+5, "╰", gold, bg, false)
-	c.putRepeat(px+1, py+5, '─', pw-2, gold, bg, false)
-	c.putStyled(px+pw-1, py+5, "╯", gold, bg, false)
+	const plaqueBG = "#161426"
+	c.darkenRect(px+1, py+ph, pw, 1, 35, 100)
+	c.darkenRect(px+pw, py+1, 1, ph, 35, 100)
+	c.drawStilAFrame(px, py, pw, ph, amigaFrameOpts{
+		Accent:  cell.Hex(t.Accent),
+		FillBG:  cell.Hex(plaqueBG),
+		HasFill: true,
+	})
+	orn := "─ ✦ ─"
+	ornFG := mixColor(cell.Hex(t.Accent), cell.Hex("#FFF6CE"), 40, 100)
+	if py+1 >= 0 && py+1 < c.H {
+		ox := px + (pw-cell.PlainWidth(orn))/2
+		if ox > px && ox < c.W {
+			cell.WritePlain(c.row(py + 1)[ox:min(c.W, px+pw-1)], orn, ornFG, cell.Hex(plaqueBG), 0)
+		}
+	}
+	c.putStyled(px+(pw-cell.PlainWidth(title))/2, py+2, title, "#FFF6DA", plaqueBG, true)
+	c.putStyled(px+(pw-cell.PlainWidth(subtitle))/2, py+3, subtitle, t.Accent, plaqueBG, false)
+	ruleC := mixColor(cell.Hex(t.Accent), cell.Hex(plaqueBG), 55, 100)
+	if py+4 >= 0 && py+4 < c.H {
+		row := c.row(py + 4)
+		for i := px + 5; i < px+pw-5 && i < c.W; i++ {
+			row[i] = cell.Cell{Rune: '─', FG: ruleC, BG: cell.Hex(plaqueBG)}
+		}
+	}
 }
 
-func drawPlaqueTextRow(c *Canvas, x, y int, s string, inner, padX int, gold, bg string) {
+func drawPlaqueTextRow(c *Canvas, x, y int, s string, inner, padX int, gold, bg string, ascii bool) {
 	sw := cell.PlainWidth(s)
 	left := (inner - sw) / 2
 	right := inner - left - sw
-	c.putStyled(x, y, "│", gold, bg, false)
+	vt := "│"
+	if ascii {
+		vt = "|"
+	}
+	c.putStyled(x, y, vt, gold, bg, false)
 	cx := x + 1
 	c.putRepeat(cx, y, ' ', padX+left, bg, bg, false)
 	cx += padX + left
@@ -748,7 +1064,7 @@ func drawPlaqueTextRow(c *Canvas, x, y int, s string, inner, padX int, gold, bg 
 	cx += sw
 	c.putRepeat(cx, y, ' ', padX+right, bg, bg, false)
 	cx += padX + right
-	c.putStyled(cx, y, "│", gold, bg, false)
+	c.putStyled(cx, y, vt, gold, bg, false)
 }
 
 // collectionPlaqueInnerWidth returns the fixed inner text width for the
@@ -763,61 +1079,174 @@ func collectionPlaqueInnerWidth() int {
 	return w
 }
 
-// collectionArrows draws the left/right collection-navigation arrows outside
-// the framed artwork, vertically centred on the frame, using the same padded
-// button style (and hover highlight) as the character-selection pager, so the
-// click target is a comfortable button rather than a thin glyph.
+// collectionArrows draws tactile 3x3 beveled Amiga navigation paddles beside
+// the framed artwork (exact 3-col width fits 100-col minimum viewports).
 func (m *Model) collectionArrows(c *Canvas, ax, ay, aw, ah int, t Theme) {
 	arrowY := ay + ah/2
-	c.button(ax-3, arrowY, "<", "collection-prev", false, t)
-	c.button(ax+aw, arrowY, ">", "collection-next", false, t)
+	if m.Config.ASCII {
+		c.button(ax-3, arrowY, "<", "collection-prev", false, t)
+		c.button(ax+aw, arrowY, ">", "collection-next", false, t)
+		return
+	}
+	wp := collectionWallpaper(m.SelectedCollection)
+	bgFallback := cell.Hex(t.BG)
+	paddles := [2]struct {
+		id string
+		ch rune
+		x  int
+	}{
+		{"collection-prev", '<', ax - 3},
+		{"collection-next", '>', ax + aw},
+	}
+	for _, p := range paddles {
+		hov := c.HoverID == p.id
+		fill := cell.Hex("#2C2440")
+		hi := mixColor(cell.Hex(t.Accent), cell.Hex("#6C5886"), 60, 100)
+		sh := cell.Hex("#141022")
+		fg := cell.Hex("#FFF4CE")
+		if hov {
+			hi = amigaFocusHi
+			sh = amigaFocusSh
+			fg = cell.Hex("#FFFFFF")
+		}
+		if arrowY-1 >= 0 && arrowY-1 < c.H {
+			row := c.row(arrowY - 1)
+			for dx := range 3 {
+				if p.x+dx >= 0 && p.x+dx < c.W {
+					row[p.x+dx] = cell.Cell{Rune: '▄', FG: hi, BG: c.wallpaperLocalBG(p.x+dx, arrowY-1, wp, bgFallback)}
+				}
+			}
+		}
+		if arrowY >= 0 && arrowY < c.H {
+			row := c.row(arrowY)
+			if p.x >= 0 && p.x < c.W {
+				row[p.x] = cell.Cell{Rune: '▌', FG: hi, BG: fill}
+			}
+			if p.x+1 >= 0 && p.x+1 < c.W {
+				row[p.x+1] = cell.Cell{Rune: p.ch, FG: fg, BG: fill, Attr: cell.Bold}
+			}
+			if p.x+2 >= 0 && p.x+2 < c.W {
+				row[p.x+2] = cell.Cell{Rune: '▐', FG: sh, BG: fill}
+			}
+		}
+		if arrowY+1 >= 0 && arrowY+1 < c.H {
+			row := c.row(arrowY + 1)
+			for dx := range 3 {
+				if p.x+dx >= 0 && p.x+dx < c.W {
+					row[p.x+dx] = cell.Cell{Rune: '▀', FG: sh, BG: c.wallpaperLocalBG(p.x+dx, arrowY+1, wp, bgFallback)}
+				}
+			}
+		}
+		c.hit(p.id, p.x, arrowY-1, 3, 3)
+	}
 }
 
 // collectionNav renders the centred n / m indicator, the "Enter: Open" action,
-// and the "H: High Scores" trigger. The left/right navigation arrows live
-// beside the framed artwork (see collectionArrows).
+// and the "H: Online High Scores" trigger using adaptive 2-row Arcade Keycaps
+// when vertical room permits (H >= 38) and compact 1-row fallback on 100x35.
 func (m *Model) collectionNav(c *Canvas, y int, t Theme) {
 	cols := Collections()
 	idx := m.collectionIndex()
 	mid := fmt.Sprintf(" %d / %d ", idx+1, len(cols))
-	const gap = 2
-	midW := len(mid)
 
 	const action = "Enter: Open"
 	const hsAction = "H: Online High Scores"
-	actionW := len(action) + 2
-	hsW := len(hsAction) + 2
-	total := midW + gap + actionW + gap + hsW
+	if m.Config.ASCII {
+		const gap = 2
+		midW := len(mid)
+		actionW := len(action) + 2
+		hsW := len(hsAction) + 2
+		total := midW + gap + actionW + gap + hsW
+		x := (m.W - total) / 2
+		c.putStyled(x, y, mid, t.Muted, t.BG, false)
+		c.button(x+midW+gap, y, action, "collection-open", false, t)
+		c.button(x+midW+gap+actionW+gap, y, hsAction, "collection-highscores", m.CollectionHighScoresFocus, t)
+		return
+	}
+
+	wp := collectionWallpaper(m.SelectedCollection)
+	bgFallback := cell.Hex(t.BG)
+	btnRows := 1
+	if m.H >= 38 {
+		btnRows = 2
+	}
+	const gap = 3
+	cntW := len(mid) + 2
+	openW := arcadeKeycapWidth(action, btnRows, 0)
+	hsW := arcadeKeycapWidth(hsAction, btnRows, 0)
+	total := cntW + gap + openW + gap + hsW
 	x := (m.W - total) / 2
 
-	c.putStyled(x, y, mid, t.Muted, t.BG, false)
-	c.button(x+midW+gap, y, action, "collection-open", false, t)
-	c.button(x+midW+gap+actionW+gap, y, hsAction, "collection-highscores", m.CollectionHighScoresFocus, t)
+	if y >= 0 && y < c.H && x >= 0 && x+cntW <= c.W {
+		row := c.row(y)
+		row[x] = cell.Cell{Rune: '▐', FG: cell.Hex("#584E70"), BG: c.wallpaperLocalBG(x, y, wp, bgFallback)}
+		cell.WritePlain(row[x+1:x+cntW-1], mid, cell.Hex(t.Text), cell.Hex("#1D1A2E"), cell.Bold)
+		row[x+cntW-1] = cell.Cell{Rune: '▌', FG: cell.Hex("#100E1A"), BG: c.wallpaperLocalBG(x+cntW-1, y, wp, bgFallback)}
+	}
+	x += cntW + gap
+	x += c.drawArcadeKeycap(x, y, action, "collection-open", arcadeEmerald, false, btnRows, 0, 0, amigaShadowBG, 0, false, t) + gap
+	c.drawArcadeKeycap(x, y, hsAction, "collection-highscores", arcadeSlate, m.CollectionHighScoresFocus, btnRows, 0, 0, amigaShadowBG, 0, false, t)
 }
 
 // centeredSelectorFooter lays out the selected character's description, the
-// action-button row, and pagination on their own centred rows below the card
-// group, sharing the card group's horizontal axis. When vertical space is tight
-// the blank separators are dropped first so controls stay above the footer.
+// action-button row (adaptive 2-row Arcade Keycaps on H >= 40, 1-row compact on
+// tighter viewports), and pagination centred beneath the card group.
 func (m *Model) centeredSelectorFooter(c *Canvas, y int, t Theme, buttons []pauseItem, focus func(int) bool) {
+	wp := collectionWallpaper(m.SelectedCollection)
+	bgFallback := cell.Hex(t.BG)
 	contentWidth := min(m.W-8, 94)
 	lines := strings.Split(ansi.Wrap(m.character().Intro, contentWidth, ""), "\n")
 	descH := len(lines)
 	for i, line := range lines {
-		c.centerStyled(y+i, line, t.Text, t.BG, false)
+		c.centerStyledOverWallpaper(y+i, line, cell.Hex(t.Text), wp, bgFallback, false)
 	}
-	descGap, actionGap := 1, 1
-	needed := descH + 4 // desc + gap + action + gap + pagination
 	footerY := m.H - 1
-	if y+needed > footerY {
-		actionGap = 0
-		if y+descH+3 > footerY {
-			descGap = 0
+	btnRows := 1
+	descGap, actionGap := 1, 1
+	// Use 2-row Arcade Keycaps whenever description + gap + 2-row buttons + gap + pager fit cleanly above the footer.
+	if !m.Config.ASCII && y+descH+1+2+1+1 <= footerY {
+		btnRows = 2
+	} else {
+		needed := descH + 4 // desc + gap + 1-row action + gap + pagination
+		if y+needed > footerY {
+			actionGap = 0
+			if y+descH+3 > footerY {
+				descGap = 0
+			}
 		}
 	}
 	actionY := y + descH + descGap
-	centeredButtonRow(c, actionY, buttons, focus, t)
-	m.centeredPagination(c, actionY+1+actionGap, t)
+	centeredSelectorButtonRow(c, actionY, buttons, focus, btnRows, t)
+	m.centeredPagination(c, actionY+btnRows+actionGap, t)
+}
+
+// centeredSelectorButtonRow renders the Character Selection action bar with
+// Continue emphasized in Deep Emerald (white text) and secondary nav actions in
+// Amiga Slate-Plum.
+func centeredSelectorButtonRow(c *Canvas, y int, items []pauseItem, focus func(int) bool, rows int, t Theme) {
+	if c.ASCII {
+		centeredButtonRow(c, y, items, focus, t)
+		return
+	}
+	gap := 3
+	if rows >= 2 {
+		gap = 2
+	}
+	total := 0
+	for _, it := range items {
+		total += arcadeKeycapWidth(it.label, rows, 0)
+	}
+	if n := len(items); n > 1 {
+		total += (n - 1) * gap
+	}
+	x := (c.W - total) / 2
+	for i, it := range items {
+		kind := arcadeSlate
+		if i == 0 {
+			kind = arcadeEmerald
+		}
+		x += c.drawArcadeKeycap(x, y, it.label, it.id, kind, focus(i), rows, 0, 0, amigaShadowBG, 0, false, t) + gap
+	}
 }
 
 // centeredButtonRow renders a list of buttons as one centred group with a
@@ -849,53 +1278,144 @@ func (m *Model) centeredPagination(c *Canvas, y int, t Theme) {
 	prevW, nextW := 3, 3
 	totalW := prevW + gap + len(mid) + gap + nextW
 	x := (m.W - totalW) / 2
-	c.button(x, y, "<", "page-prev", false, t)
+	if m.Config.ASCII {
+		c.button(x, y, "<", "page-prev", false, t)
+		x += prevW + gap
+		c.putStyled(x, y, mid, t.Muted, t.BG, false)
+		x += len(mid) + gap
+		c.button(x, y, ">", "page-next", false, t)
+		return
+	}
+	c.drawArcadeKeycap(x, y, "<", "page-prev", arcadeSlate, false, 1, 3, 0, amigaShadowBG, 0, false, t)
 	x += prevW + gap
-	c.putStyled(x, y, mid, t.Muted, t.BG, false)
+	c.putStyled(x, y, mid, t.Text, "#1A182B", true)
 	x += len(mid) + gap
-	c.button(x, y, ">", "page-next", false, t)
+	c.drawArcadeKeycap(x, y, ">", "page-next", arcadeSlate, false, 1, 3, 0, amigaShadowBG, 0, false, t)
 }
 
-// pickerTile draws one character tile: an enlarged face crop inside a border
-// that turns the theme gold when selected. Border space is reserved identically
-// on selected and unselected tiles so navigation never moves or resizes them.
+// pickerTile draws one character tile: an enlarged face crop framed in Stil A
+// mahogany & antique brass (selected) or muted slate-mahogany (unselected)
+// keeping the exact 30x20 footprint so navigation never shifts layout.
 func (m *Model) pickerTile(c *Canvas, x, y, tileW, tileH int, ch Character, num int, sel, active bool, t Theme) {
-	border := t.Muted
-	if sel {
-		border = t.Accent
-	}
-	horiz := '─'
-	vert := "│"
 	if m.Config.ASCII {
-		horiz = '-'
-		vert = "|"
+		border := t.Muted
+		if sel {
+			border = t.Accent
+		}
+		c.putStyled(x, y, "+", border, t.BG, false)
+		c.putRepeat(x+1, y, '-', tileW-2, border, t.BG, false)
+		c.putStyled(x+tileW-1, y, "+", border, t.BG, false)
+		for r := 1; r < tileH-1; r++ {
+			c.putStyled(x, y+r, "|", border, t.BG, false)
+			c.putStyled(x+tileW-1, y+r, "|", border, t.BG, false)
+		}
+		c.putStyled(x, y+tileH-1, "+", border, t.BG, false)
+		c.putRepeat(x+1, y+tileH-1, '-', tileW-2, border, t.BG, false)
+		c.putStyled(x+tileW-1, y+tileH-1, "+", border, t.BG, false)
+		if ch.Completed {
+			marker := " COMPLETED "
+			c.putStyled(x+tileW-len(marker)-1, y+1, marker, completedGold, t.BG, true)
+		}
+		if face := m.Assets.Faces[ch.ID]; face != nil {
+			c.art(x+1, y+2, face, 0, face.Height)
+		}
+		nameColor := t.Text
+		if active {
+			nameColor = t.Accent
+		} else if sel {
+			nameColor = t.Muted
+		}
+		c.putPadded(x+1, y+2+faceRows, tileW-2, fmt.Sprintf("%02d · %s", num, ch.Name), nameColor, t.BG, sel)
+		c.putPadded(x+1, y+3+faceRows, tileW-2, characterBandFor(ch.ID), t.Muted, t.BG, false)
+		c.putPadded(x+1, y+4+faceRows, tileW-2, ch.Tag, t.Muted, t.BG, false)
+		c.hit("character:"+ch.ID, x, y, tileW, tileH)
+		return
 	}
-	c.putStyled(x, y, m.sym("╭", "+"), border, t.BG, false)
-	c.putRepeat(x+1, y, horiz, tileW-2, border, t.BG, false)
-	c.putStyled(x+tileW-1, y, m.sym("╮", "+"), border, t.BG, false)
-	for r := 1; r < tileH-1; r++ {
-		c.putStyled(x, y+r, vert, border, t.BG, false)
-		c.putStyled(x+tileW-1, y+r, vert, border, t.BG, false)
+
+	hov := c.HoverID == "character:"+ch.ID
+	cardBg := "#131221"
+	topStripBg := "#171526"
+	footBg := "#151324"
+	if sel {
+		cardBg = "#1E1C30"
+		topStripBg = "#28223D"
+		footBg = "#231E38"
 	}
-	c.putStyled(x, y+tileH-1, m.sym("╰", "+"), border, t.BG, false)
-	c.putRepeat(x+1, y+tileH-1, horiz, tileW-2, border, t.BG, false)
-	c.putStyled(x+tileW-1, y+tileH-1, m.sym("╯", "+"), border, t.BG, false)
+	c.drawStilAFrame(x, y, tileW, tileH, amigaFrameOpts{
+		Accent:     cell.Hex(t.Accent),
+		FillBG:     cell.Hex(cardBg),
+		HasFill:    true,
+		DropShadow: sel,
+		Muted:      !sel && !hov,
+	})
+
+	// Top header strip (row y+1): SEAT indicator + retro gold COMPLETED marker.
+	c.fill(x+1, y+1, tileW-2, 1, topStripBg)
+	if sel {
+		seatFg := "#FFE8A0"
+		if !active {
+			seatFg = t.Muted
+		}
+		c.putStyled(x+2, y+1, "▸ SEAT", seatFg, topStripBg, active)
+	}
 	if ch.Completed {
 		marker := " COMPLETED "
-		c.putStyled(x+tileW-len(marker)-1, y+1, marker, completedGold, t.BG, true)
+		c.putStyled(x+tileW-len(marker)-1, y+1, marker, completedGold, topStripBg, true)
 	}
+
 	if face := m.Assets.Faces[ch.ID]; face != nil {
 		c.art(x+1, y+2, face, 0, face.Height)
 	}
+
+	// Bottom velvet info pedestal (rows y+16..y+18).
+	c.fill(x+1, y+2+faceRows, tileW-2, 3, footBg)
 	nameColor := t.Text
 	if active {
-		nameColor = t.Accent
+		nameColor = "#FFF4CE"
 	} else if sel {
-		nameColor = t.Muted
+		nameColor = t.Accent
 	}
-	c.putPadded(x+1, y+2+faceRows, tileW-2, fmt.Sprintf("%02d · %s", num, ch.Name), nameColor, t.BG, sel)
-	c.putPadded(x+1, y+3+faceRows, tileW-2, characterBandFor(ch.ID), t.Muted, t.BG, false)
-	c.putPadded(x+1, y+4+faceRows, tileW-2, ch.Tag, t.Muted, t.BG, false)
+	nameLabel := fmt.Sprintf("%02d · %s", num, ch.Name)
+	c.putStyled(x+2, y+2+faceRows, nameLabel, nameColor, footBg, sel)
+
+	band := characterBandFor(ch.ID)
+	badgeBg := "#25825B"
+	badgeFg := "#F6FFF9"
+	switch band {
+	case "Medium":
+		badgeBg = "#9A7422"
+		badgeFg = "#FFF8E4"
+	case "Challenging":
+		badgeBg = "#8E2A38"
+		badgeFg = "#FCF4F4"
+	}
+	badgeTxt := " " + band + " "
+	innerW := tileW - 2
+	if cell.PlainWidth(nameLabel)+2+cell.PlainWidth(badgeTxt) > innerW-1 {
+		badgeTxt = band
+	}
+	badgeX := x + tileW - 2 - cell.PlainWidth(badgeTxt)
+	if badgeX > x+2+cell.PlainWidth(nameLabel) {
+		c.putStyled(badgeX, y+2+faceRows, badgeTxt, badgeFg, badgeBg, true)
+		c.putStyled(x+2, y+3+faceRows, ch.Tag, func() string {
+			if sel {
+				return t.Accent
+			}
+			return t.Muted
+		}(), footBg, false)
+	} else {
+		c.putStyled(x+2, y+3+faceRows, badgeTxt, badgeFg, badgeBg, true)
+		c.putStyled(x+2, y+4+faceRows, ch.Tag, t.Muted, footBg, false)
+	}
+	if sel && badgeX > x+2+cell.PlainWidth(nameLabel) {
+		ruleC := mixColor(cell.Hex(t.Accent), cell.Hex(footBg), 55, 100)
+		if y+4+faceRows >= 0 && y+4+faceRows < c.H {
+			row := c.row(y + 4 + faceRows)
+			for xx := x + 2; xx < x+tileW-2 && xx < c.W; xx++ {
+				row[xx] = cell.Cell{Rune: '─', FG: ruleC, BG: cell.Hex(footBg)}
+			}
+		}
+	}
 	c.hit("character:"+ch.ID, x, y, tileW, tileH)
 }
 
@@ -1014,7 +1534,7 @@ func (m *Model) headerContext() string {
 // helpControl draws the discreet, clickable F1: Help control at the standard
 // bottom-right position.
 func (m *Model) helpControl(c *Canvas, t Theme, focused bool) {
-	c.button(m.W-len(" F1: Help ")-1, m.H-1, "F1: Help", "help", focused, t)
+	c.drawCalmFooterButton(m.W-len(" F1: Help ")-1, m.H-1, "F1: Help", "help", focused, t)
 }
 
 // difficultyLabel renders a fixed, non-interactive difficulty label. The
@@ -1084,7 +1604,7 @@ func (m *Model) helpLines() []string {
 		out = append(out, "§Collections", "", "← → — choose a collection", "Enter — open an available collection", "H — view online Top 10 High Scores (connects to server)", "Esc — back to the title screen")
 		if m.Profile != nil {
 			if m.Config.Hosted {
-				out = append(out, "P / Tab — open Profile (Save Code)")
+				out = append(out, "P / Tab — open Profile (Nickname & Profile ID)")
 			} else {
 				out = append(out, "P / Tab — open Profile (local by default; optional online sync)")
 			}
@@ -1094,7 +1614,7 @@ func (m *Model) helpLines() []string {
 		out = append(out, "§Choose your opponent", "", "← → — choose a character", "↓ — focus the actions · ↑ — back to the character", "← → — move between actions (when focused)", "Enter — open a character / activate action", "Tab — move between the character and actions", "Gallery — revisit artwork earned through play", "Collections — switch between the three collections", "Title screen — return to the neon intro", "PgUp / PgDn — next page · Esc — back")
 		if m.Profile != nil {
 			if m.Config.Hosted {
-				out = append(out, "P — open Profile (Save Code)")
+				out = append(out, "P — open Profile (Nickname & Profile ID)")
 			} else {
 				out = append(out, "P — open Profile (local by default; optional online sync)")
 			}
@@ -1143,7 +1663,7 @@ func (m *Model) helpLines() []string {
 		"§Offline & online", "",
 		"Desktop starts locally with zero network calls and no account.",
 		"Progress and preferences stay in your local save.json file.",
-		"Optional Save Code sync can be enabled or turned off under Profile.",
+		"Optional online Profile sync can be enabled or turned off under Profile.",
 		"Online High Scores (H) is a manual read-only fetch and never creates a profile.",
 		"Pass --offline or MR_OFFLINE=1 to disable all online features.", "",
 		"§About", "",

@@ -98,8 +98,9 @@ func TestLivingFXTickSFWOrderingAndAmbienceSync(t *testing.T) {
 		rel()
 	}
 
-	// Tall terminal (104x90) docks Amiga poker table cleanly below full 72-row portrait!
-	m.resize(104, 90)
+	// Tall terminal (104x91) docks the 16-row unified Amiga poker board cleanly
+	// below the full 72-row portrait (2 header + 72 art + 16 board + 1 footer = 91).
+	m.resize(104, 91)
 	if g := m.geometry(); g.ArtH != sceneRows {
 		t.Fatalf("tall terminal ArtH=%d, want full %d", g.ArtH, sceneRows)
 	}

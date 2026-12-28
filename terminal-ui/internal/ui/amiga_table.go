@@ -95,7 +95,7 @@ func buildAmigaBaize(buf []byte, pixH int) {
 		{22, 80, 64}, {20, 74, 58}, {18, 70, 56}, {18, 68, 54},
 		{16, 64, 52}, {16, 62, 50}, {15, 58, 48}, {14, 54, 45},
 		{13, 50, 42}, {12, 46, 40}, {11, 42, 37}, {10, 38, 34},
-		{9, 34, 31}, {16, 26, 30},
+		{9, 34, 31}, {9, 34, 31},
 	}
 	railH := 2
 	if pixH < 20 {
@@ -153,15 +153,15 @@ func buildAmigaBaize(buf []byte, pixH int) {
 		put(amigaTableW-2, y, 58, 28, 22)
 		put(amigaTableW-1, y, 96, 52, 28)
 	}
-	// Recessed dotted brass inner trim on 20-px baize
+	// Recessed dotted brass inner trim along top & sides on 20-px baize
+	// (bottom flows seamlessly into the extended action-button baize).
 	if pixH >= 20 {
 		for x := 3; x < amigaTableW-3; x++ {
 			if x%2 == 0 || x < 6 || x >= amigaTableW-6 {
 				put(x, 3, 128, 120, 64)
-				put(x, 18, 88, 86, 48)
 			}
 		}
-		for y := 4; y < 18; y++ {
+		for y := 4; y < pixH; y++ {
 			put(2, y, 98, 94, 52)
 			put(amigaTableW-3, y, 98, 94, 52)
 		}
@@ -391,36 +391,201 @@ func blitAmigaRGBToCanvas(dst *Canvas, xOff, yOff, pixH int, rgb []byte) {
 	}
 }
 
-// drawSemanticAmigaButton draws a 3D beveled Amiga action button colored by
-// poker semantics (Gold=Stand/Exchange/Check/Continue, Emerald=Bet/Call/Raise,
-// Crimson=Fold) matching Claes's approved FX Lab table footer.
-func drawSemanticAmigaButton(c *Canvas, x, y int, label, id string, focus bool, t Theme) {
-	w := cell.PlainWidth(label) + 2
-	active := focus || c.HoverID == id
-	if y >= 0 && y < c.H && x >= 0 && x < c.W {
-		surround := cell.Hex(t.Panel)
-		low := strings.ToLower(label)
-		var fillC, hiC, shC, txtC cell.Color
-		switch {
-		case strings.Contains(low, "fold"):
-			fillC, hiC, shC, txtC = cell.RGB(176, 52, 68), cell.RGB(238, 116, 132), cell.RGB(88, 24, 34), cell.RGB(252, 244, 244)
-		case strings.HasPrefix(low, "bet") || strings.HasPrefix(low, "call") || strings.HasPrefix(low, "raise") || strings.HasPrefix(low, "all"):
-			fillC, hiC, shC, txtC = cell.RGB(54, 156, 114), cell.RGB(118, 232, 182), cell.RGB(24, 78, 56), cell.RGB(12, 24, 18)
-		default: // Exchange, Keep all, Check, Stand, Deal, Continue
-			fillC, hiC, shC, txtC = cell.RGB(218, 178, 74), cell.RGB(252, 226, 134), cell.RGB(118, 84, 26), cell.RGB(18, 16, 10)
+// amigaActionKind maps poker action wording to its 3.1.1 semantic Arcade Keycap
+// colour: Crimson=Fold, Deep Emerald (white text)=Bet/Call/Raise/All-in,
+// Slate=Show hand toggle, Gold=Check/Exchange/Keep all/Next hand/Continue.
+func amigaActionKind(label string) arcadeKeyKind {
+	low := strings.ToLower(label)
+	switch {
+	case strings.Contains(low, "fold"):
+		return arcadeCrimson
+	case strings.HasPrefix(low, "bet") || strings.HasPrefix(low, "call") || strings.HasPrefix(low, "raise") || strings.HasPrefix(low, "all"):
+		return arcadeEmerald
+	case strings.HasPrefix(low, "show "):
+		return arcadeSlate
+	default:
+		return arcadeGold
+	}
+}
+
+// paintExtendedAmigaBoardRows extends the mahogany side rails and graduated
+// dark emerald copper felt continuously behind the label and button rows so
+// cards and action controls share one unified Amiga poker board.
+func paintExtendedAmigaBoardRows(d *Canvas, tableX, startY, endY, rivetY int) {
+	feltStops := [...]cell.Color{
+		cell.Hex("#0B2824"),
+		cell.Hex("#0A2420"),
+		cell.Hex("#09201D"),
+		cell.Hex("#081D1A"),
+	}
+	edgeFelt := cell.Hex("#061916")
+	mahogLOut := cell.RGB(132, 78, 42)
+	mahogLIn := cell.RGB(58, 28, 22)
+	mahogRIn := cell.RGB(58, 28, 22)
+	mahogROut := cell.RGB(96, 52, 28)
+	rivetL := cell.Hex("#F6D67A")
+	rivetR := cell.Hex("#D8B058")
+
+	for r := startY; r <= endY; r++ {
+		if r < 0 || r >= d.H {
+			continue
 		}
-		if active {
-			hiC = cell.RGB(235, 255, 252)
-			shC = cell.RGB(118, 236, 244)
+		row := d.row(r)
+		felt := feltStops[min(len(feltStops)-1, max(0, r-startY))]
+		isRivet := r == rivetY
+		put := func(dx int, cl cell.Cell) {
+			xx := tableX + dx
+			if xx >= 0 && xx < d.W {
+				row[xx] = cl
+			}
 		}
-		row := c.row(y)[x:]
-		row[0] = cell.Cell{Rune: '▐', FG: hiC, BG: surround}
-		n := cell.WritePlain(row[1:], label, txtC, fillC, cell.Bold)
-		if 1+n < len(row) {
-			row[1+n] = cell.Cell{Rune: '▌', FG: shC, BG: surround}
+		if isRivet {
+			put(0, cell.Cell{Rune: '▀', FG: rivetL, BG: mahogLOut})
+		} else {
+			put(0, cell.Cell{Rune: ' ', BG: mahogLOut})
+		}
+		put(1, cell.Cell{Rune: ' ', BG: mahogLIn})
+		put(2, cell.Cell{Rune: ' ', BG: edgeFelt})
+		for x := 3; x < amigaTableW-3; x++ {
+			put(x, cell.Cell{Rune: ' ', BG: felt})
+		}
+		put(amigaTableW-3, cell.Cell{Rune: ' ', BG: edgeFelt})
+		put(amigaTableW-2, cell.Cell{Rune: ' ', BG: mahogRIn})
+		if isRivet {
+			put(amigaTableW-1, cell.Cell{Rune: '▀', FG: rivetR, BG: mahogROut})
+		} else {
+			put(amigaTableW-1, cell.Cell{Rune: ' ', BG: mahogROut})
 		}
 	}
-	c.hit(id, x, y, w, 1)
+}
+
+// drawAmigaBottomRail closes the unified poker board on row 15 with a beveled
+// mahogany & antique-brass rail whose specular rivets align vertically with the
+// top rail. It also acts as a physical 1-row anti-misclick barrier above the
+// Space: Hide cards / F1: Help footer.
+func drawAmigaBottomRail(d *Canvas, tableX, y int) {
+	if y < 0 || y >= d.H {
+		return
+	}
+	row := d.row(y)
+	for x := range amigaTableW {
+		xx := tableX + x
+		if xx < 0 || xx >= d.W {
+			continue
+		}
+		topCol := cell.RGB(96, 56, 28)
+		switch {
+		case x == 0 || x == amigaTableW-1:
+			topCol = cell.RGB(74, 38, 22)
+		case x == 1 || x == amigaTableW-2:
+			topCol = cell.RGB(134, 88, 42)
+		}
+		botCol := cell.RGB(196, 154, 72)
+		switch {
+		case x == 0 || x == amigaTableW-1:
+			botCol = cell.RGB(98, 64, 28)
+		case x == 2 || x == 3 || x == amigaTableW-4 || x == amigaTableW-3:
+			botCol = cell.RGB(250, 224, 138)
+		case x%24 == 10 || x%24 == 11:
+			botCol = cell.RGB(240, 206, 114)
+		}
+		row[xx] = cell.Cell{Rune: '▀', FG: topCol, BG: botCol}
+	}
+}
+
+// renderAmigaActionBar draws the centered row of 2-row Arcade Keycaps (Förslag 2)
+// and matching 5x2 bet +/- steppers directly on the extended emerald baize.
+func (m *Model) renderAmigaActionBar(d *Canvas, tableX, actionY int, withSteppers bool, t Theme) {
+	actions := m.actions()
+	hasSteppers := false
+	if withSteppers && m.Phase == "bet" {
+		if _, _, ok := m.betAmountRange(); ok {
+			hasSteppers = true
+		}
+	}
+	if len(actions) == 0 && !hasSteppers {
+		return
+	}
+
+	const (
+		actionGap  = 2
+		stepperGap = 3
+		stepPair   = 1
+		stepW      = 5
+	)
+	widths := make([]int, len(actions))
+	totalW := 0
+	for i, lbl := range actions {
+		// Generous padding (min 10 cols, +6 cols for room around focus arrow).
+		w := max(10, cell.PlainWidth(lbl)+6)
+		widths[i] = w
+		totalW += w
+		if i > 0 {
+			totalW += actionGap
+		}
+	}
+	if hasSteppers {
+		if len(actions) > 0 {
+			totalW += stepperGap
+		}
+		totalW += stepW + stepPair + stepW
+	}
+
+	// If an unusually wide label set ever exceeds the 90-col inner baize, tighten padding slightly.
+	innerLeft := tableX + 3
+	innerW := amigaTableW - 6
+	if totalW > innerW {
+		totalW = 0
+		for i, lbl := range actions {
+			w := max(8, cell.PlainWidth(lbl)+4)
+			widths[i] = w
+			totalW += w
+			if i > 0 {
+				totalW += actionGap
+			}
+		}
+		if hasSteppers {
+			if len(actions) > 0 {
+				totalW += stepperGap
+			}
+			totalW += stepW + stepPair + stepW
+		}
+	}
+
+	x := innerLeft + max(0, (innerW-totalW)/2)
+	baizeShadow := cell.Hex("#030E0C")
+
+	for i, lbl := range actions {
+		id := ""
+		if i < len(actionHitIDs) {
+			id = actionHitIDs[i]
+		} else {
+			id = "action:" + string(rune('0'+i))
+		}
+		focused := m.Focus == "actions" && m.Action == i
+		w := d.drawArcadeKeycap(x, actionY, lbl, id, amigaActionKind(lbl), focused, 2, widths[i], 0, baizeShadow, 0, true, t)
+		x += w + actionGap
+	}
+
+	if hasSteppers {
+		if len(actions) > 0 {
+			// Replace trailing actionGap with exact stepperGap (3 cols after last action).
+			x += stepperGap - actionGap
+		}
+		minus := m.sym("−", "-")
+		stepButtons := [2]struct {
+			label, id string
+		}{{"+", "bet-plus"}, {minus, "bet-minus"}}
+		for idx, sb := range stepButtons {
+			var flash cell.Color
+			if !m.betFeedbackUntil[idx].IsZero() {
+				flash = cell.Hex(t.Good)
+			}
+			focused := m.Focus == sb.id
+			w := d.drawArcadeKeycap(x, actionY, sb.label, sb.id, arcadeStepper, focused, 2, stepW, 0, baizeShadow, flash, false, t)
+			x += w + stepPair
+		}
+	}
 }
 
 func (m *Model) renderAmigaDrawer(c *Canvas, t Theme) {
@@ -481,7 +646,11 @@ func (m *Model) renderAmigaDrawer(c *Canvas, t Theme) {
 	tableX := max(0, (d.W-amigaTableW)/2)
 	blitAmigaRGBToCanvas(d, tableX, 2, amigaPixH20, rgb[:])
 
-	// Register exact hit boxes over all 5 Amiga cards + render highlighted KEEP/DISCARD/NEW pills (row 12)
+	// Extend mahogany rails & emerald baize behind label row (12) and 2-row buttons (13..14)
+	paintExtendedAmigaBoardRows(d, tableX, 12, 14, 13)
+
+	// Register exact hit boxes over all 5 Amiga cards + render KEEP/DISCARD/NEW on the felt (row 12)
+	const feltLabelBG = "#0B2824"
 	for i := range 5 {
 		cx := tableX + amigaCardX0[i]
 		if m.Phase == "new" || m.Phase == "hold" {
@@ -497,28 +666,20 @@ func (m *Model) renderAmigaDrawer(c *Canvas, t Theme) {
 			pad := max(0, (amigaCardW-cell.PlainWidth(lbl))/2)
 			d.putStyled(cx+pad, 12, lbl, "#12181E", bg, true)
 		} else if label != "" {
+			if label == "KEEP" {
+				color = "#C8D6CE"
+			}
 			pad := max(0, (amigaCardW-cell.PlainWidth(label))/2)
-			d.putPadded(cx+pad, 12, amigaCardW-pad, label, color, t.Panel, true)
+			d.putStyled(cx+pad, 12, label, color, feltLabelBG, true)
 		}
 	}
 
-	// Row 13: Semantic 3D Amiga action buttons + betControls
-	actionY := 13
-	actions := m.actions()
-	x := m.betControls(d, d.W-3, actionY, t)
-	for i := len(actions) - 1; i >= 0; i-- {
-		label := actions[i]
-		w := cell.PlainWidth(label) + 2
-		x -= w
-		id := ""
-		if i < len(actionHitIDs) {
-			id = actionHitIDs[i]
-		} else {
-			id = "action:" + string(rune('0'+i))
-		}
-		drawSemanticAmigaButton(d, x, actionY, label, id, m.Focus == "actions" && m.Action == i, t)
-		x -= 2
-	}
+	// Rows 13..14: Centered 2-row Arcade Keycaps + matching 5x2 bet +/- steppers on the baize
+	m.renderAmigaActionBar(d, tableX, 13, true, t)
+
+	// Row 15: Matching riveted mahogany & antique-brass bottom rail (physical barrier above footer)
+	drawAmigaBottomRail(d, tableX, 15)
+
 	m.blitDrawer(c, d, g)
 }
 
@@ -569,18 +730,14 @@ func (m *Model) renderAmigaShowdownDrawer(c *Canvas, t Theme) {
 	tableX := max(0, (d.W-amigaTableW)/2)
 	blitAmigaRGBToCanvas(d, tableX, 2, amigaPixH18, rgb[:])
 
-	d.putStyled(3, 11, name+"'s hand: "+describeScore(show.OppScore), t.Text, t.Panel, false)
-	d.putStyled(3, 12, "Your hand: "+describeScore(show.HumanScore), t.Text, t.Panel, false)
+	// Extend mahogany rails & emerald baize behind hand scores (rows 11..12) and 2-row buttons (13..14)
+	paintExtendedAmigaBoardRows(d, tableX, 11, 14, 13)
 
-	actions := m.actions()
-	x := d.W - 3
-	for i := len(actions) - 1; i >= 0; i-- {
-		label := actions[i]
-		w := cell.PlainWidth(label) + 2
-		x -= w
-		id := actionHitIDs[min(i, len(actionHitIDs)-1)]
-		drawSemanticAmigaButton(d, x, 13, label, id, m.Focus == "actions" && m.Action == i, t)
-		x -= 2
-	}
+	d.putStyled(tableX+4, 11, name+"'s hand: "+describeScore(show.OppScore), t.Text, "#0B2824", false)
+	d.putStyled(tableX+4, 12, "Your hand: "+describeScore(show.HumanScore), t.Text, "#0A2420", false)
+
+	m.renderAmigaActionBar(d, tableX, 13, false, t)
+	drawAmigaBottomRail(d, tableX, 15)
+
 	m.blitDrawer(c, d, g)
 }

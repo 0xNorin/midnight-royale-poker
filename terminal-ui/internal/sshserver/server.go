@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -245,7 +246,7 @@ func (s *Server) guardMiddleware() wish.Middleware {
 		return func(sess ssh.Session) {
 			if sess.RawCommand() != "" || len(sess.Command()) > 0 {
 				s.rejCommand.Add(1)
-				fmt.Fprintln(sess.Stderr(), "Midnight Royale: command execution is not permitted; connect interactively.")
+				fmt.Fprintln(sess.Stderr(), "Midnight Royale: command execution is not permitted; connect interactively (or use ssh <profile-id>@play.0xnorin.app).")
 				_ = sess.Exit(1)
 				return
 			}
@@ -290,8 +291,10 @@ func (s *Server) directMiddleware() wish.Middleware {
 				audioSess = s.cfg.AudioProvider.NewSession()
 			}
 			var profileSess profile.Session
+			var profileNotice string
 			if s.cfg.ProfileProvider != nil {
 				profileSess = s.cfg.ProfileProvider.NewSession(remoteIPFromSession(sess))
+				profileNotice = attachSSHUserProfile(sess, profileSess)
 			}
 			menu := NewMenuModel(s.assets, SessionOptions{
 				ASCII:                     s.cfg.ASCII,
@@ -300,6 +303,7 @@ func (s *Server) directMiddleware() wish.Middleware {
 				AllowSeededProfileForTest: s.cfg.AllowSeededProfileForTest,
 				Audio:                     audioSess,
 				Profile:                   profileSess,
+				ProfileNotice:             profileNotice,
 				HighScores:                s.cfg.HighScores,
 			}, s.cfg.Direct, s.cfg.MaxWidth, s.cfg.MaxHeight)
 
@@ -393,8 +397,10 @@ func (s *Server) programHandler() bubbletea.ProgramHandler {
 			audioSess = s.cfg.AudioProvider.NewSession()
 		}
 		var profileSess profile.Session
+		var profileNotice string
 		if s.cfg.ProfileProvider != nil {
 			profileSess = s.cfg.ProfileProvider.NewSession(remoteIPFromSession(sess))
+			profileNotice = attachSSHUserProfile(sess, profileSess)
 		}
 		menu := NewMenuModel(s.assets, SessionOptions{
 			ASCII:                     s.cfg.ASCII,
@@ -403,6 +409,7 @@ func (s *Server) programHandler() bubbletea.ProgramHandler {
 			AllowSeededProfileForTest: s.cfg.AllowSeededProfileForTest,
 			Audio:                     audioSess,
 			Profile:                   profileSess,
+			ProfileNotice:             profileNotice,
 			HighScores:                s.cfg.HighScores,
 		}, s.cfg.Direct, s.cfg.MaxWidth, s.cfg.MaxHeight)
 
@@ -445,6 +452,35 @@ func (s *Server) programHandler() bubbletea.ProgramHandler {
 		}
 		return prog
 	}
+}
+
+func attachSSHUserProfile(sess ssh.Session, profileSess profile.Session) string {
+	if sess == nil || profileSess == nil || !profileSess.Available() {
+		return ""
+	}
+	user := strings.TrimSpace(sess.User())
+	norm, _, err := profile.NormalizeCode(user)
+	if err != nil {
+		// Normal OS usernames (e.g. "claes", "ubuntu", "player") enter Guest mode silently.
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(sess.Context(), 2*time.Second)
+	defer cancel()
+	ch, err := profileSess.PrepareRestore(ctx, norm)
+	if err != nil {
+		switch {
+		case errors.Is(err, profile.ErrProfileInUse):
+			return "Profile is open in another session — playing as Guest."
+		case errors.Is(err, profile.ErrRateLimited):
+			return "Too many login attempts — playing as Guest."
+		default:
+			return "Profile ID not recognized — playing as Guest."
+		}
+	}
+	if ch.NeedsMerge {
+		_ = profileSess.CancelRestore(ctx, ch.Token)
+	}
+	return ""
 }
 
 func remoteIPFromSession(sess ssh.Session) string {

@@ -45,28 +45,30 @@ func TestSSHProfileUIEndToEndRestoreWithSaveCodeOnly(t *testing.T) {
 		t.Fatalf("expected collection screen, got %q", menu1.GameModel().Screen)
 	}
 
-	// Open Profile with 'p' from the first collection screen and create a Save Code.
+	// Open Profile with 'p' from the first collection screen -> directly focused on Nickname!
 	pressKey(menu1.GameModel(), tea.Key{Code: 'p', Text: "p"})
-	pressEnter(menu1.GameModel()) // Create Save Code
 	_, _ = menu1.Update(tea.PasteMsg{Content: "NORIN_1"})
 	pressEnter(menu1.GameModel()) // Submit Create
 
-	// Extract the one-line 34-char Save Code rendered on screen.
+	// Extract the 16-char lowercase Profile ID rendered on the Profile Ready screen.
 	revealText := ansi.Strip(menu1.View().Content)
 	saveCode := extractSaveCodeFromFrame(revealText)
 	if saveCode == "" {
-		t.Fatalf("could not find Save Code on reveal screen:\n%s", revealText)
+		t.Fatalf("could not find Profile ID on Ready screen:\n%s", revealText)
+	}
+	if !strings.Contains(revealText, "ssh "+saveCode+"@play.0xnorin.app") {
+		t.Fatalf("Ready screen missing SSH login command:\n%s", revealText)
 	}
 
-	// Deliberately copy the Save Code, then confirm "I've saved it" and Esc to collection.
+	// Copy SSH login, then choose Done -> closes straight back to collection!
 	time.Sleep(260 * time.Millisecond)
-	copyCmd := pressEnter(menu1.GameModel()) // Copy to clipboard (default focus)
-	if copyCmd == nil || !strings.Contains(ansi.Strip(menu1.View().Content), "Copied Save Code to clipboard.") {
-		t.Fatalf("Copy to clipboard did not confirm on SSH E2E reveal screen (cmd=%v):\n%s", copyCmd != nil, ansi.Strip(menu1.View().Content))
+	copyCmd := pressEnter(menu1.GameModel()) // Copy SSH (default focus)
+	if copyCmd == nil || !strings.Contains(ansi.Strip(menu1.View().Content), "Copied SSH login to clipboard.") {
+		t.Fatalf("Copy SSH did not confirm on SSH E2E Ready screen (cmd=%v):\n%s", copyCmd != nil, ansi.Strip(menu1.View().Content))
 	}
-	pressTab(menu1.GameModel())   // focus I've saved it
-	pressEnter(menu1.GameModel()) // I've saved it -> Summary
-	pressKey(menu1.GameModel(), tea.Key{Code: tea.KeyEscape})
+	pressTab(menu1.GameModel())   // focus Copy ID
+	pressTab(menu1.GameModel())   // focus Done
+	pressEnter(menu1.GameModel()) // Done -> closes modal!
 	if menu1.GameModel().Modal != "" {
 		t.Fatalf("expected profile modal closed, got %q", menu1.GameModel().Modal)
 	}
@@ -106,10 +108,11 @@ func TestSSHProfileUIEndToEndRestoreWithSaveCodeOnly(t *testing.T) {
 		t.Fatal("failed to move off Grand Riviera before restore")
 	}
 
-	// Press 'p' -> Enter code -> paste Save Code -> Enter!
+	// Press 'p' -> Tab to Create Profile -> Tab to Enter Profile ID -> paste Profile ID -> Enter!
 	pressKey(menu2.GameModel(), tea.Key{Code: 'p', Text: "p"})
-	pressTab(menu2.GameModel())   // focus Enter code
-	pressEnter(menu2.GameModel()) // open Enter code
+	pressTab(menu2.GameModel())   // focus Create Profile
+	pressTab(menu2.GameModel())   // focus Enter Profile ID
+	pressEnter(menu2.GameModel()) // open Enter Profile ID
 	_, _ = menu2.Update(tea.PasteMsg{Content: saveCode})
 	pressEnter(menu2.GameModel()) // submit Restore
 
@@ -134,20 +137,21 @@ func TestSSHProfileUIEndToEndRestoreWithSaveCodeOnly(t *testing.T) {
 	// Open Profile Summary on Terminal 2 and check dynamic gallery counter 4/144 + 1/12.
 	pressKey(g2, tea.Key{Code: 'p', Text: "p"})
 	sumFrame := ansi.Strip(menu2.View().Content)
-	for _, want := range []string{"PROFILE   /   NORIN_1", "Grand Riviera Hotel", "1/12", "10,000", "4/144"} {
+	for _, want := range []string{"NORIN_1", "Grand Riviera Hotel", "1/12", "10,000", "4/144", "High scores: Public"} {
 		if !strings.Contains(sumFrame, want) {
 			t.Fatalf("restored Summary missing %q:\n%s", want, sumFrame)
 		}
 	}
 	if strings.Contains(sumFrame, saveCode) {
-		t.Fatal("Save Code leaked into restored Summary screen")
+		t.Fatal("Profile ID leaked into restored Summary screen")
 	}
 }
 
 func extractSaveCodeFromFrame(frame string) string {
-	for _, field := range strings.Fields(frame) {
-		if len(field) == 34 && strings.Count(field, "-") == 6 {
-			return field
+	fields := strings.Fields(frame)
+	for i, field := range fields {
+		if field == "ID:" && i+1 < len(fields) && len(fields[i+1]) == 16 {
+			return fields[i+1]
 		}
 	}
 	return ""

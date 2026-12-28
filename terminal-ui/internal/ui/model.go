@@ -324,9 +324,9 @@ func New(c Config, a *Assets) *Model {
 func (m *Model) fitsMinimum() bool { return m.W >= 100 && m.H >= 35 }
 
 func (m *Model) geometry() Geometry {
-	const drawerHeight = 14
-	// On tall modern terminals (H >= 88), dock the 14-row Amiga poker table
-	// cleanly BELOW the full 72-row portrait so the artwork is unobstructed.
+	const drawerHeight = 16
+	// On tall modern terminals (H >= 91), dock the 16-row unified Amiga poker
+	// board cleanly BELOW the full 72-row portrait so artwork is unobstructed.
 	artH := max(0, m.H-3)
 	if m.H >= 2+sceneRows+drawerHeight+1 {
 		artH = sceneRows

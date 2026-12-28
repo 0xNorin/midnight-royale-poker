@@ -12,8 +12,8 @@ opponents across all 3 collections and all 180 scenes.
 
 - The offline-first desktop binary (`bin/midnight-royale`) has **zero** Wish,
   SSH, or SQLite (`modernc.org/sqlite`) dependencies and makes zero network
-  calls unless the player explicitly opts into online Save Code sync or opens
-  Online High Scores (`H`).
+  calls unless the player explicitly opts into online Profile sync (`P` /
+  `--profile <id>`) or opens Online High Scores (`H`).
 - The SSH server binary (`bin/mrssh`) has **zero** local audio device
   dependencies (`internal/audio`, `oto`, `oggvorbis`, `purego`) and **zero**
   embedded Ogg files (`assets/sound`). Both binaries are compiled statically
@@ -89,7 +89,7 @@ gracefully.
 | `-replay-profile-deletions` | `false` | Replay `MR_PROFILE_DELETION_LOG` and inactivity expiry onto `MR_PROFILE_DB` and verify integrity |
 | `-purge-expired-profiles` | `false` | Run one bounded inactivity expiry sweep against `MR_PROFILE_DB` (`-purge-dry-run=true` by default) |
 
-## Optional player profiles (Save Code)
+## Optional player profiles (Profile ID)
 
 Player profiles are **disabled by default**. Leaving `MR_PROFILE_DB` unset
 preserves the original purely ephemeral SSH experience with zero disk writes.
@@ -100,59 +100,62 @@ When `MR_PROFILE_DB` is set to an initialized SQLite database path:
   zero login walls, cookies, or IP identities. Guest progress stays strictly in
   connection memory (capped at 1,000 wins per session with a warning before the
   cap) and vanishes on disconnect with zero database rows created.
-- **Profile access (`P`):** a centered `[ P Profile · Guest ]` control appears
-  on row 0 of Collection Selection and Character Selection. Players can create
-  a private 28-character **Save Code** (140 random bits from `crypto/rand`,
-  formatted as seven 4-character groups) or paste an existing code (masked
-  input) to restore their Gallery, personal bests, optional arcade nickname
-  (1–8 ASCII `A-Z0-9_-`), and last saved collection/character.
+- **One 16-character Profile ID (`P`):** a centered `[ P Profile · Guest ]`
+  control appears on row 0 of Collection Selection and Character Selection.
+  Enter a Nickname (1–8 ASCII `A-Z0-9_-`) to mint a 16-character lowercase
+  Crockford Base32 **Profile ID** (80 random bits from `crypto/rand`, e.g.
+  `k7m94x2p8q3r5v6w`). High scores default to **Public** when a Nickname is set
+  and can be toggled directly between **Public** and **Private** inside Profile.
+- **Direct SSH auto-login:** connect with `ssh <profile-id>@play.0xnorin.app`
+  to attach your profile automatically on arrival — the SSH lobby greets you
+  with `Welcome back, <NICK>` and your progress summary. Any ordinary SSH
+  username (or none at all) enters Guest mode silently.
+- **Switch or paste full SSH command:** under **Profile → Switch Profile**,
+  players can paste either a bare 16-character Profile ID or a full
+  `ssh <profile-id>@play.0xnorin.app` command. The Profile summary masks the ID
+  by default (`ssh ••••@play.0xnorin.app`) with one-click **Copy SSH**,
+  **Show ID**, **High scores: Public/Private**, **Nickname**, and
+  **Switch Profile** controls.
 - **What saves and what does not:** completed runs (including replays and `0`
   scores) and earned Gallery images 2–5 are persisted atomically as soon as the
   hand settles (before pressing Continue). New attempts always start at image 1;
   active hands, cards, and chip stacks never resume across disconnects. Display
   settings, audio pairing, and the 18+ confirmation remain per-connection.
-- **Private-code handling:** the server stores only a domain-separated SHA-256
-  digest (`mr-save-v1/`), never the plaintext code. Codes are never placed in
-  SSH usernames, URLs, logs, audio pairing links, or automatic clipboard writes
-  (copying only happens when the player explicitly selects **Copy to clipboard**). Keep
-  your Save Code private — anyone with it can play as you, and the server cannot
-  reveal a lost code after you dismiss it. You can rotate your code or delete
-  your profile (requiring code re-entry) under **Profile → Manage**.
+- **Profile ID storage:** the server stores only a domain-separated SHA-256
+  digest (`mr-save-v1/`), never the plaintext ID in SQLite. Keep your Profile
+  ID handy — anyone with it can play on your profile, and the server cannot
+  recover a lost ID.
 - **Inactivity expiry:** saved profiles and their history expire after **365
   days** of inactivity (configurable via `MR_PROFILE_RETENTION_DAYS`). Returning
-  with your Save Code or earning durable progress renews the window.
+  with your Profile ID or earning durable progress renews the window.
 - **Fail-closed availability:** if `MR_PROFILE_DB` is configured but missing,
   uninitialized, or uses an unsupported newer schema version, `mrssh` alerts in
   the log and stays up in guest-only mode (`Saves unavailable · Guest only`)
   rather than silently creating a second empty database.
 - **Host verification:** publish your server's verified Ed25519 SSH host key
   fingerprint alongside connection instructions (`ssh-keygen -lf /etc/midnight-royale/host_ed25519.pub`)
-  so players can verify the server before entering a Save Code.
-- **Optional desktop Save Code sync & High Scores API:** when `-profile-api-listen`
+  so players can verify the server before entering a Profile ID.
+- **Optional desktop Profile sync & High Scores API:** when `-profile-api-listen`
   (or `MR_PROFILE_API_LISTEN`) is set alongside `MR_PROFILE_DB`, `mrssh` also
   serves a loopback HTTP API on that address:
-  - **Private desktop sync (`/api/profile/*`, `Authorization: Bearer <SaveCode>`):**
+  - **Desktop sync (`/api/profile/*`, `Authorization: Bearer <ProfileID>`):**
     the installed `midnight-royale` desktop client starts strictly locally with
     zero network calls and never creates a profile or queues uploads without
-    explicit opt-in under **Profile** (after clearing the startup/18+ flow).
-    Once opted in, players can create a new profile, link an existing SSH Save
-    Code, or resume a saved local `profile.code` (`0600`), choose session-only
-    or remembered sync (`profile.sync.json`, `0600`, still waiting until after
-    the startup flow on future launches), inspect their code under **Profile →
-    Manage → View Save Code**, or **Turn off sync** anytime without deleting
-    local or server data. Any older pending `profile.outbox.json` queue asks
-    explicitly before uploading. Pass `--offline` (or `MR_OFFLINE=1`) to block
-    all online features, or `--profile-url` (`MR_PROFILE_URL`) to point at a
-    local/staging server.
+    explicit opt-in under **Profile** (`P`, or passing `--profile <id>` at
+    launch). Once connected, the 16-character Profile ID is saved locally
+    (`profile.code`, `0600`) with auto-sync enabled (`profile.sync.json`,
+    `0600`), and players can switch profiles or turn off sync cleanly. Pass
+    `--offline` (or `MR_OFFLINE=1`) to block all online features, or
+    `--profile-url` (`MR_PROFILE_URL`) to point at a local/staging server.
   - **Public read-only High Scores (`GET /api/highscores`, `GET /api/highscores/{collection}`, `GET /highscores`):**
-    returns only profiles that explicitly opted into **High scores: Public**
-    under **Profile → Manage** and completed an entire collection (`nickname`
-    or `PLAYER`, total score, rank — never Save Codes, digests, internal IDs,
-    gallery unlocks, or private runs). Opening **H: Online High Scores** on
-    desktop is a manual read-only fetch that never creates a profile or enables
-    sync (and is disabled under `--offline` / `MR_OFFLINE=1`). `GET /highscores`
-    renders a self-contained retro C64 / 1980s arcade Hall of Fame page backed
-    by the same cached JSON endpoint.
+    returns only profiles with **High scores: Public** (the default when setting
+    a Nickname) that completed an entire collection (`nickname` or `PLAYER`,
+    total score, rank — never Profile IDs, digests, internal IDs, gallery
+    unlocks, or private runs). Opening **H: Online High Scores** on desktop is a
+    manual read-only fetch that never creates a profile or enables sync (and is
+    disabled under `--offline` / `MR_OFFLINE=1`). `GET /highscores` renders a
+    self-contained retro C64 / 1980s arcade Hall of Fame page backed by the same
+    cached JSON endpoint.
 
 ## Security and session boundaries
 
@@ -203,7 +206,8 @@ started with `make ssh-local-audio` (`-audio-listen 127.0.0.1:22223`), option
   active scene ambience) in the SSH session immediately and revokes on SSH
   disconnect.
 - If you prefer offline audio without keeping a browser tab open, install the
-  native desktop binary (`midnight-royale`), which embeds all 29 audio tracks.
+  native desktop binary (`midnight-royale`), which embeds all 29 base tracks
+  plus all 15 seamless scene ambience loops.
 
 ### Self-hosting over the public internet
 

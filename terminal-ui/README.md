@@ -1,7 +1,7 @@
-# Midnight Royale 3.1.0
+# Midnight Royale 3.1.1
 
 A heads-up five-card draw poker game for the terminal. Free, open source under
-the MIT license, offline-first by default with optional Save Code sync across
+the MIT license, offline-first by default with optional Profile ID sync across
 desktop and SSH.
 
 ## The free edition
@@ -39,46 +39,46 @@ the game and the complete roster is playable locally with no account required.
 - **Hard offline override:** Pass `--offline` or set `MR_OFFLINE=1` to disable
   all online features for the session, including remembered sync, Profile online
   actions, and manual Online High Scores (`H`).
-- **Optional Save Code sync:** Available under **Profile** (`P`) after clearing
-  the startup/18+ flow. Uses `https://play.0xnorin.app` (overridable via
-  `--profile-url` / `MR_PROFILE_URL`) with a private 28-character **Save Code**
-  as the sole bearer key (`Authorization: Bearer <SaveCode>`, no account or
-  email). You can create a new profile, link an existing code, or resume a saved
-  code; choose session-only sync or opt to remember sync after future startup
-  flows; and **Turn off sync** anytime under **Profile → Manage** without
-  deleting local saves, your local code, or the online profile.
+- **Optional Profile ID sync:** Available under **Profile** (`P`) after
+  clearing the startup/18+ flow, or via `--profile <profile-id>` at launch.
+  Uses `https://play.0xnorin.app` (overridable via `--profile-url` /
+  `MR_PROFILE_URL`) with a single 16-character **Profile ID** (lowercase
+  Crockford Base32, 80 random bits) as both your desktop sync key
+  (`Authorization: Bearer <ProfileID>`) and your direct SSH login username
+  (`ssh <profile-id>@play.0xnorin.app`). Enter a Nickname to create a profile
+  (High Scores default to **Public** when a Nickname is set and can be toggled
+  between **Public** and **Private** anytime inside Profile), or paste an
+  existing Profile ID / `ssh <id>@play.0xnorin.app` command under
+  **Switch Profile**.
 - **What is transmitted & stored (only after opt-in):** The server stores an
-  opaque 16-byte profile ID, a domain-separated SHA-256 digest of the Save Code
-  (never the plaintext code), optional arcade nickname (1–8 ASCII `A-Z0-9_-`),
-  visibility (`private` by default; `public` requires a separate opt-in),
-  `created_at` / `last_active_at` timestamps, last collection/character ID,
-  earned image IDs (`2–5`) with `earned_at` timestamps, and completed run
-  records (`run_id`, collection/character ID, `score_version`, `roster_version`,
-  `lost_hands`, `lost_stages`, server-computed Royal Score, `source` =
-  `desktop`/`ssh`, and `completed_at` timestamp). Client IP is used in server
-  memory only for rate limiting; Save Codes are never placed in URLs or logged
-  by `mrssh`. Local sync files (`profile.sync.json`, `profile.code`, and
+  opaque 16-byte profile ID, a domain-separated SHA-256 digest of the Profile
+  ID (never the plaintext ID in SQLite), optional arcade nickname (1–8 ASCII
+  `A-Z0-9_-`), visibility (`public` by default when a nickname is set; toggle
+  to `private` anytime under **Profile**), `created_at` / `last_active_at`
+  timestamps, last collection/character ID, earned image IDs (`2–5`) with
+  `earned_at` timestamps, and completed run records (`run_id`,
+  collection/character ID, `score_version`, `roster_version`, `lost_hands`,
+  `lost_stages`, server-computed Royal Score, `source` = `desktop`/`ssh`, and
+  `completed_at` timestamp). Client IP is used in server memory only for rate
+  limiting. Local sync files (`profile.sync.json`, `profile.code`, and
   `profile.outbox.json` while sync is enabled) are stored with `0600`
-  permissions. Any older pending queue asks before uploading.
-- **Retention & deletion:** Server default is **365 days of inactivity**
-  (`MR_PROFILE_RETENTION_DAYS`, configurable by the server operator). **Profile
-  → Manage → Delete profile** (requiring Save Code re-entry) permanently deletes
-  the server profile, images, and runs (recording only the opaque profile ID in
-  the deletion recovery log so backups cannot resurrect it) while keeping local
-  `save.json` intact on desktop.
+  permissions.
+- **Retention:** Server default is **365 days of inactivity**
+  (`MR_PROFILE_RETENTION_DAYS`, configurable by the server operator).
 - **Manual Online High Scores (`H`):** Clearly marked online, performs only a
   read-only `GET /api/highscores` fetch, and never creates a profile or enables
-  sync. Only profiles that separately opted into **High scores: Public** and
-  completed all 12 opponents in a collection appear.
+  sync. Only profiles with **High scores: Public** that completed all 12
+  opponents in a collection appear.
 - **Never uploaded:** Local display/audio preferences, `adult-content.json`,
   `logs/app.log`, pre-existing local-only `save.json` history or unapproved
-  legacy queues, active hands/cards/chips/bets, plaintext Save Codes in server
+  legacy queues, active hands/cards/chips/bets, plaintext Profile IDs in server
   storage, accounts, emails, OS usernames, hostnames, hardware IDs, or
   telemetry.
-- **SSH play (`ssh play.0xnorin.app` / `cmd/mrssh`):** User-initiated SSH
-  connection that starts as an ephemeral **Guest** by default (zero server
-  database rows created unless you create or enter a Save Code) with optional
-  opt-in browser audio and strict session isolation.
+- **SSH play (`ssh play.0xnorin.app` / `ssh <profile-id>@play.0xnorin.app`):**
+  User-initiated SSH connection that starts as an ephemeral **Guest** by
+  default (zero server database rows created unless you create or attach a
+  Profile ID), or auto-attaches your profile and shows a `Welcome back` banner
+  when connecting with your 16-character Profile ID as the SSH username.
 
 ## Requirements
 
@@ -87,18 +87,21 @@ recommended.
 
 ## Install and run
 
-> **Version note:** **3.1.0** adds 180 living scenes, an Amiga-inspired poker
-> table and modal chrome, a zero-alloc pure-Go direct ANSI renderer with
-> hardware DECSTBM scrolling, and optional lazy-loaded Opus ambience loops over
-> SSH browser audio (building on **3.0.0**'s retro pixel-art overhaul and
-> **2.5.0**'s offline-first desktop default). If you download a different
-> version from GitHub Releases, replace `3.1.0` in the commands below with that
+> **Version note:** **3.1.1** expands the Deluxe Paint / Amiga UI across
+> Check-in, Collection, Character Selection, and two-row Arcade Keycaps on the
+> poker table, embeds all 15 seamless scene ambience loops directly in the
+> desktop binary with low-latency Windows/Linux audio, declutters the High
+> Scores modal, and introduces the unified 16-character Profile ID with direct
+> `ssh <profile-id>@play.0xnorin.app` login. If you download a different
+> version from GitHub Releases, replace `3.1.1` in the commands below with that
 > version number.
 
 ### Play over SSH (no download)
 
 ```bash
 ssh play.0xnorin.app
+# Or reconnect directly with your 16-char Profile ID:
+ssh <profile-id>@play.0xnorin.app
 ```
 
 Players connecting to the hosted SSH server do not need to download a desktop
@@ -124,7 +127,7 @@ byte size, and unpack the versioned folder automatically:
 Download the matching desktop ZIP and `SHA256SUMS` from
 **[https://github.com/0xNorin/midnight-royale-poker/releases/latest](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.0`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.1`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -141,14 +144,14 @@ Download the matching desktop ZIP and `SHA256SUMS` from
   own Wish SSH server (`mrssh` + verified `sound-pack` + `SSH.md`).
 
 Keep the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-checksum **before** unpacking, and replace `3.1.0` with the version you
+checksum **before** unpacking, and replace `3.1.1` with the version you
 downloaded if you choose a different release.
 
 - **Linux (x86_64 or ARM64):**
   ```sh
   (
     set -eu
-    VER="3.1.0"
+    VER="3.1.1"
     TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -165,7 +168,7 @@ downloaded if you choose a different release.
   ```sh
   (
     set -eu
-    VER="3.1.0"
+    VER="3.1.1"
     TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -184,7 +187,7 @@ downloaded if you choose a different release.
   ```powershell
   & {
       $ErrorActionPreference = 'Stop'
-      $ver = '3.1.0'
+      $ver = '3.1.1'
       $pkg = "midnight-royale-$ver-windows-amd64"
       $zip = "$pkg.zip"
       if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }
@@ -199,6 +202,7 @@ downloaded if you choose a different release.
   }
   ```
 - **Flags:** `--offline` (or `MR_OFFLINE=1`) blocks all network features;
+  `--profile <id>` connects an online Profile ID at launch;
   `--profile-url <url>` (or `MR_PROFILE_URL`) overrides the optional sync and
   high scores server URL; `--renderer=direct|legacy` selects the pure-Go direct
   ANSI renderer (default on Unix) or legacy Bubble Tea renderer. Living scene

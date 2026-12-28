@@ -55,6 +55,7 @@ type SessionOptions struct {
 	AllowSeededProfileForTest bool
 	Audio                     AudioSession
 	Profile                   profile.Session
+	ProfileNotice             string
 	HighScores                ui.HighScoresFetcher
 }
 
@@ -81,6 +82,9 @@ func NewGameModel(shared *ui.Assets, opts SessionOptions) *ui.Model {
 		m.Audio = opts.Audio
 		opts.Audio.SetEnabled(false)
 	}
+	if opts.Profile != nil && opts.Profile.Attached() {
+		m.ApplyProfileSnapshot(opts.Profile.Snapshot())
+	}
 	return m
 }
 
@@ -97,32 +101,34 @@ const (
 // can jump straight into Midnight Royale (with sound off by default), opt into
 // local audio pairing, view controls, or quit cleanly.
 type MenuModel struct {
-	game       *ui.Model
-	audio      AudioSession
-	profile    profile.Session
-	view       menuView
-	focus      int
-	audioFocus int
-	copyNotice string
-	w, h       int
-	maxW, maxH int
-	ascii      bool
-	closeOnce  sync.Once
+	game          *ui.Model
+	audio         AudioSession
+	profile       profile.Session
+	profileNotice string
+	view          menuView
+	focus         int
+	audioFocus    int
+	copyNotice    string
+	w, h          int
+	maxW, maxH    int
+	ascii         bool
+	closeOnce     sync.Once
 }
 
 // NewMenuModel creates a new SSH session model. If direct is true, it skips the
 // lobby menu and starts directly in Midnight Royale (with sound off).
 func NewMenuModel(shared *ui.Assets, opts SessionOptions, direct bool, maxW, maxH int) *MenuModel {
 	m := &MenuModel{
-		game:    NewGameModel(shared, opts),
-		audio:   opts.Audio,
-		profile: opts.Profile,
-		view:    viewLobby,
-		w:       104,
-		h:       40,
-		maxW:    maxW,
-		maxH:    maxH,
-		ascii:   opts.ASCII,
+		game:          NewGameModel(shared, opts),
+		audio:         opts.Audio,
+		profile:       opts.Profile,
+		profileNotice: opts.ProfileNotice,
+		view:          viewLobby,
+		w:             104,
+		h:             40,
+		maxW:          maxW,
+		maxH:          maxH,
+		ascii:         opts.ASCII,
 	}
 	if direct {
 		m.view = viewGame
@@ -499,21 +505,50 @@ func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
 
 	switch m.view {
 	case viewLobby:
-		sub := "36 opponents · 3 collections · ephemeral session · MIT open source"
-		subShort := "36 opponents · ephemeral session"
-		if m.profile != nil {
-			if m.profile.Available() {
-				sub = "36 opponents · 3 collections · Guest play · Optional saved profile"
-				subShort = "Guest play · Optional saved profile"
-			} else {
-				sub = "36 opponents · 3 collections · Saves unavailable · Guest only"
-				subShort = "Saves unavailable · Guest only"
+		if m.profile != nil && m.profile.Attached() {
+			snap := m.profile.Snapshot()
+			nick := profile.SanitizeNicknameForRender(snap.Nickname)
+			star := "✦"
+			sep := "·"
+			if m.ascii {
+				star = "*"
+				sep = "-"
+			}
+			greet := star + "  Welcome back  " + star
+			if nick != "" {
+				greet = star + "  Welcome back, " + nick + "  " + star
+			}
+			putText(bx+max(2, (boxW-len([]rune(greet)))/2), by+4, clipText(greet, boxW-4), good, panel, true)
+
+			sum := profile.Summarize(snap.Data, ui.ProfileCatalog())
+			beaten := 0
+			totalOpp := 0
+			for _, col := range sum.Collections {
+				beaten += col.Recorded
+				totalOpp += col.Total
+			}
+			sub := fmt.Sprintf("Profile ready %s %d/%d beaten %s %d/%d gallery", sep, beaten, totalOpp, sep, sum.GalleryEarned, sum.GalleryTotal)
+			putText(bx+max(2, (boxW-len([]rune(sub)))/2), by+5, clipText(sub, boxW-4), muted, panel, false)
+		} else {
+			sub := "36 opponents · 3 collections · ephemeral session · MIT open source"
+			subShort := "36 opponents · ephemeral session"
+			if m.profile != nil {
+				if m.profile.Available() {
+					sub = "36 opponents · 3 collections · Guest play · Optional saved profile"
+					subShort = "Guest play · Optional saved profile"
+				} else {
+					sub = "36 opponents · 3 collections · Saves unavailable · Guest only"
+					subShort = "Saves unavailable · Guest only"
+				}
+			}
+			if len(sub) > boxW-4 {
+				sub = subShort
+			}
+			putText(bx+max(2, (boxW-len(sub))/2), by+4, sub, muted, panel, false)
+			if m.profileNotice != "" {
+				putText(bx+max(2, (boxW-len([]rune(m.profileNotice)))/2), by+5, clipText(m.profileNotice, boxW-4), accent, panel, false)
 			}
 		}
-		if len(sub) > boxW-4 {
-			sub = subShort
-		}
-		putText(bx+max(2, (boxW-len(sub))/2), by+4, sub, muted, panel, false)
 
 		audioLabel := "2. Optional local audio (Off)"
 		if m.audio != nil {

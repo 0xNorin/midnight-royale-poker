@@ -605,16 +605,16 @@ func TestEndToEndSSHAudioLatencyAndMenuIntegration(t *testing.T) {
 	if resp.Header.Get("Content-Security-Policy") == "" {
 		t.Fatal("missing CSP header on audio receiver page")
 	}
-	// Verify Browser-only audio path and #pair= fragment support (no Terminal helper / mraudio).
+	// Verify simplified single-CTA audio page, collapsible technical details, and #pair= fragment support.
 	page := string(body)
-	for _, want := range []string{"Browser audio", "consumeHashPairCode", "history.replaceState", "copyLinkBtn"} {
+	for _, want := range []string{"Enable Audio", "consumeHashPairCode", "history.replaceState", "<details", "testBtn", "muteBtn"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page.html missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"Terminal helper", "mraudio", "copyHelperBtn"} {
+	for _, forbidden := range []string{"Terminal helper", "mraudio", "copyHelperBtn", "copyLinkBtn", "skipBtn", "Copy browser link"} {
 		if strings.Contains(page, forbidden) {
-			t.Fatalf("page.html should not contain removed helper UI %q", forbidden)
+			t.Fatalf("page.html should not contain removed UI %q", forbidden)
 		}
 	}
 }

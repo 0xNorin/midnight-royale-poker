@@ -218,3 +218,252 @@ func (s *Sprite) Draw(dst []cell.Cell, dstW, dstH, dstX, dstY, step int) {
 		}
 	}
 }
+
+// DrawScaled renders the sprite area-downsampled to an even square pixel size
+// outSide (outSide columns by outSide/2 terminal rows) at (dstX, dstY). It
+// never mutates the Sprite.
+func (s *Sprite) DrawScaled(dst []cell.Cell, dstW, dstH, dstX, dstY, outSide, step int) {
+	if s == nil || dstW <= 0 || dstH <= 0 || outSide < 2 {
+		return
+	}
+	if outSide%2 != 0 {
+		outSide--
+	}
+	if outSide == s.Side {
+		s.Draw(dst, dstW, dstH, dstX, dstY, step)
+		return
+	}
+	// Reconstruct the immutable source half-block cell slice with optional wink delta.
+	srcCells := s.BaseCells
+	if step > 0 && len(s.Deltas) > 0 {
+		patched := make([]cell.Cell, len(s.BaseCells))
+		copy(patched, s.BaseCells)
+		idx := min(step-1, len(s.Deltas)-1)
+		for _, p := range s.Deltas[idx] {
+			ci := int(p.Y)*s.Side + int(p.X)
+			if ci >= 0 && ci < len(patched) {
+				patched[ci] = p.Cell
+			}
+		}
+		srcCells = patched
+	}
+
+	srcSide := s.Side
+	samplePixel := func(dx, dy int) cell.Color {
+		sx0 := (dx * srcSide) / outSide
+		sx1 := ((dx + 1) * srcSide) / outSide
+		if sx1 <= sx0 {
+			sx1 = min(srcSide, sx0+1)
+		}
+		sy0 := (dy * srcSide) / outSide
+		sy1 := ((dy + 1) * srcSide) / outSide
+		if sy1 <= sy0 {
+			sy1 = min(srcSide, sy0+1)
+		}
+		var sr, sg, sb, count int
+		for sy := sy0; sy < sy1; sy++ {
+			rowOff := (sy >> 1) * srcSide
+			bot := sy&1 == 1
+			for sx := sx0; sx < sx1; sx++ {
+				cl := srcCells[rowOff+sx]
+				col := cl.FG
+				if bot {
+					col = cl.BG
+				}
+				sr += int((col >> 16) & 0xff)
+				sg += int((col >> 8) & 0xff)
+				sb += int(col & 0xff)
+				count++
+			}
+		}
+		if count == 0 {
+			return 0
+		}
+		return cell.RGB(byte(sr/count), byte(sg/count), byte(sb/count))
+	}
+
+	outRows := outSide / 2
+	for cy := range outRows {
+		yy := dstY + cy
+		if yy < 0 || yy >= dstH {
+			continue
+		}
+		rowOff := yy * dstW
+		for cx := range outSide {
+			xx := dstX + cx
+			if xx < 0 || xx >= dstW {
+				continue
+			}
+			dst[rowOff+xx] = cell.Cell{
+				Rune: '▀',
+				FG:   samplePixel(cx, 2*cy),
+				BG:   samplePixel(cx, 2*cy+1),
+			}
+		}
+	}
+}
+
+func existingHalfPixels(cl cell.Cell) (top, bot cell.Color) {
+	switch cl.Rune {
+	case '▀':
+		return cl.FG, cl.BG
+	case '▄':
+		return cl.BG, cl.FG
+	case '█':
+		return cl.FG, cl.FG
+	default:
+		return cl.BG, cl.BG
+	}
+}
+
+// DrawScaledTransparent renders the sprite scaled to outSide x (outSide/2)
+// cells with its solid outer backdrop flood-filled away from the 4 edges so
+// the underlying canvas (such as an Amiga Bayer wallpaper) shows seamlessly
+// behind the character silhouette with zero rectangular seam or dark halo.
+func (s *Sprite) DrawScaledTransparent(dst []cell.Cell, dstW, dstH, dstX, dstY, outSide, step int) {
+	if s == nil || dstW <= 0 || dstH <= 0 || outSide < 2 {
+		return
+	}
+	if outSide%2 != 0 {
+		outSide--
+	}
+
+	srcCells := s.BaseCells
+	if step > 0 && len(s.Deltas) > 0 {
+		patched := make([]cell.Cell, len(s.BaseCells))
+		copy(patched, s.BaseCells)
+		idx := min(step-1, len(s.Deltas)-1)
+		for _, p := range s.Deltas[idx] {
+			ci := int(p.Y)*s.Side + int(p.X)
+			if ci >= 0 && ci < len(patched) {
+				patched[ci] = p.Cell
+			}
+		}
+		srcCells = patched
+	}
+
+	srcSide := s.Side
+	pxColor := func(x, y int) cell.Color {
+		cl := srcCells[(y>>1)*srcSide+x]
+		if y&1 == 1 {
+			return cl.BG
+		}
+		return cl.FG
+	}
+	bgRef := pxColor(0, 0)
+	refR, refG, refB := int((bgRef>>16)&0xff), int((bgRef>>8)&0xff), int(bgRef&0xff)
+	isNearBG := func(c cell.Color) bool {
+		dr := int((c>>16)&0xff) - refR
+		if dr < 0 {
+			dr = -dr
+		}
+		dg := int((c>>8)&0xff) - refG
+		if dg < 0 {
+			dg = -dg
+		}
+		db := int(c&0xff) - refB
+		if db < 0 {
+			db = -db
+		}
+		return dr+dg+db <= 12
+	}
+
+	// 4-connected flood-fill from all four outer borders so interior dark hair
+	// and uniform pixels stay 100% opaque.
+	isBG := make([]bool, srcSide*srcSide)
+	queue := make([]int, 0, srcSide*4)
+	push := func(x, y int) {
+		i := y*srcSide + x
+		if !isBG[i] && isNearBG(pxColor(x, y)) {
+			isBG[i] = true
+			queue = append(queue, i)
+		}
+	}
+	for x := range srcSide {
+		push(x, 0)
+		push(x, srcSide-1)
+	}
+	for y := range srcSide {
+		push(0, y)
+		push(srcSide-1, y)
+	}
+	for head := 0; head < len(queue); head++ {
+		idx := queue[head]
+		x, y := idx%srcSide, idx/srcSide
+		if x > 0 {
+			push(x-1, y)
+		}
+		if x+1 < srcSide {
+			push(x+1, y)
+		}
+		if y > 0 {
+			push(x, y-1)
+		}
+		if y+1 < srcSide {
+			push(x, y+1)
+		}
+	}
+
+	samplePixel := func(dx, dy int) (cell.Color, bool) {
+		sx0 := (dx * srcSide) / outSide
+		sx1 := ((dx + 1) * srcSide) / outSide
+		if sx1 <= sx0 {
+			sx1 = min(srcSide, sx0+1)
+		}
+		sy0 := (dy * srcSide) / outSide
+		sy1 := ((dy + 1) * srcSide) / outSide
+		if sy1 <= sy0 {
+			sy1 = min(srcSide, sy0+1)
+		}
+		var sr, sg, sb, opaque, total int
+		for sy := sy0; sy < sy1; sy++ {
+			for sx := sx0; sx < sx1; sx++ {
+				total++
+				if isBG[sy*srcSide+sx] {
+					continue
+				}
+				col := pxColor(sx, sy)
+				sr += int((col >> 16) & 0xff)
+				sg += int((col >> 8) & 0xff)
+				sb += int(col & 0xff)
+				opaque++
+			}
+		}
+		if opaque == 0 || opaque*2 < total {
+			return 0, false
+		}
+		return cell.RGB(byte(sr/opaque), byte(sg/opaque), byte(sb/opaque)), true
+	}
+
+	outRows := outSide / 2
+	for cy := range outRows {
+		yy := dstY + cy
+		if yy < 0 || yy >= dstH {
+			continue
+		}
+		rowOff := yy * dstW
+		for cx := range outSide {
+			xx := dstX + cx
+			if xx < 0 || xx >= dstW {
+				continue
+			}
+			topC, topOk := samplePixel(cx, 2*cy)
+			botC, botOk := samplePixel(cx, 2*cy+1)
+			if !topOk && !botOk {
+				continue
+			}
+			bgTop, bgBot := existingHalfPixels(dst[rowOff+xx])
+			if !topOk {
+				topC = bgTop
+			}
+			if !botOk {
+				botC = bgBot
+			}
+			dst[rowOff+xx] = cell.Cell{
+				Rune: '▀',
+				FG:   topC,
+				BG:   botC,
+			}
+		}
+	}
+}

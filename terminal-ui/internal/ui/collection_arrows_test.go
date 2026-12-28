@@ -37,20 +37,25 @@ func plainCell(c *Canvas, x, y int) string {
 // frame edges, vertically centred on the frame, with a small balanced gutter,
 // at the minimum, normal and larger widths.
 func TestCollectionArrowsBesideArtwork(t *testing.T) {
-	for _, w := range []int{100, 104, 120} {
+	for _, sz := range [][2]int{{100, 40}, {104, 40}, {120, 40}, {104, 50}} {
+		w, h := sz[0], sz[1]
 		m := collectionModel()
-		m.resize(w, 40)
-		ax, ay, aw, ah := (w-collectionColumns)/2, 3, collectionColumns, collectionRows
+		m.resize(w, h)
+		_, ay, _ := m.collectionLayout()
+		ax, aw, ah := (w-collectionColumns)/2, collectionColumns, collectionRows
 		arrowY := ay + ah/2
+		if h == 50 && ay <= 5 {
+			t.Fatalf("%dx%d: expected vertically centered collection artwork, got ay=%d", w, h, ay)
+		}
 
 		prev := findCollectionHit(m, "collection-prev")
 		next := findCollectionHit(m, "collection-next")
 		if prev == nil || next == nil {
 			t.Fatalf("w=%d: missing arrow hits", w)
 		}
-		// Padded 3-cell buttons like the character-selection pager.
-		if prev.W != 3 || next.W != 3 {
-			t.Fatalf("w=%d: arrow button width prev=%d next=%d, want 3", w, prev.W, next.W)
+		// 3x3 tactile Amiga side paddles vertically centred on arrowY.
+		if prev.W != 3 || next.W != 3 || prev.H != 3 || next.H != 3 {
+			t.Fatalf("w=%d: arrow button size prev=%dx%d next=%dx%d, want 3x3", w, prev.W, prev.H, next.W, next.H)
 		}
 		// The glyph sits one cell inside the button, keeping it one cell clear
 		// of the frame border on each side.
@@ -61,40 +66,56 @@ func TestCollectionArrowsBesideArtwork(t *testing.T) {
 		if nextGlyph <= ax+aw-1 {
 			t.Fatalf("w=%d: right arrow glyph col %d not right of frame edge %d", w, nextGlyph, ax+aw-1)
 		}
-		if prev.Y != arrowY || next.Y != arrowY {
-			t.Fatalf("w=%d: arrows not on vertical midpoint row (prev=%d next=%d want %d)", w, prev.Y, next.Y, arrowY)
+		if prev.Y != arrowY-1 || next.Y != arrowY-1 || !prev.contains(prevGlyph, arrowY) || !next.contains(nextGlyph, arrowY) {
+			t.Fatalf("w=%d: arrows not vertically centred on midpoint row (prev=%+v next=%+v want mid %d)", w, prev, next, arrowY)
 		}
 		if ax-prevGlyph-1 != 1 || nextGlyph-(ax+aw-1)-1 != 1 {
 			t.Fatalf("w=%d: glyph not one cell clear of the frame (left=%d right=%d)", w, ax-prevGlyph-1, nextGlyph-(ax+aw-1)-1)
 		}
 
-		// The arrow glyph must actually render inside the button.
+		// The arrow glyph must actually render on the midpoint row inside the paddle.
 		c := m.render()
-		if got := plainCell(c, prevGlyph, prev.Y); got != "<" {
+		if got := plainCell(c, prevGlyph, arrowY); got != "<" {
 			t.Fatalf("w=%d: left arrow cell = %q, want %q", w, got, "<")
 		}
-		if got := plainCell(c, nextGlyph, next.Y); got != ">" {
+		if got := plainCell(c, nextGlyph, arrowY); got != ">" {
 			t.Fatalf("w=%d: right arrow cell = %q, want %q", w, got, ">")
 		}
 	}
 }
 
-// TestCollectionNavRowHasNoArrows verifies the bottom row keeps only the pager
-// and the action label — the arrow controls no longer live there.
+// TestCollectionNavRowHasNoArrows verifies the nav row keeps only the pager
+// and action buttons (no arrows) and adapts cleanly between 100x35 and 104x40.
 func TestCollectionNavRowHasNoArrows(t *testing.T) {
-	m := collectionModel()
-	lines := strings.Split(m.View().Content, "\n")
-	navRow := ansi.Strip(lines[m.H-2])
-	for _, glyph := range []string{"<", ">", "‹", "›"} {
-		if strings.Contains(navRow, glyph) {
-			t.Fatalf("bottom nav row still contains %q: %q", glyph, navRow)
+	for _, sz := range [][2]int{{100, 35}, {104, 40}} {
+		m := collectionModel()
+		m.resize(sz[0], sz[1])
+		openHit := findCollectionHit(m, "collection-open")
+		if openHit == nil {
+			t.Fatalf("%dx%d: missing collection-open hit", sz[0], sz[1])
 		}
-	}
-	if !strings.Contains(navRow, "1 / 3") {
-		t.Fatalf("bottom nav row missing pager: %q", navRow)
-	}
-	if !strings.Contains(navRow, "Enter: Open") {
-		t.Fatalf("bottom nav row missing action: %q", navRow)
+		if sz[1] >= 38 && openHit.H != 2 {
+			t.Fatalf("%dx%d: expected 2-row Arcade Keycap, got H=%d", sz[0], sz[1], openHit.H)
+		}
+		if sz[1] < 38 && openHit.H != 1 {
+			t.Fatalf("%dx%d: expected compact 1-row fallback, got H=%d", sz[0], sz[1], openHit.H)
+		}
+		if openHit.Y+openHit.H > m.H-1 {
+			t.Fatalf("%dx%d: collection nav overlapped footer: %+v", sz[0], sz[1], openHit)
+		}
+		lines := strings.Split(m.View().Content, "\n")
+		navRow := ansi.Strip(lines[openHit.Y])
+		for _, glyph := range []string{"<", ">", "‹", "›"} {
+			if strings.Contains(navRow, glyph) {
+				t.Fatalf("%dx%d: nav row still contains %q: %q", sz[0], sz[1], glyph, navRow)
+			}
+		}
+		if !strings.Contains(navRow, "1 / 3") {
+			t.Fatalf("%dx%d: nav row missing pager: %q", sz[0], sz[1], navRow)
+		}
+		if !strings.Contains(navRow, "Enter: Open") {
+			t.Fatalf("%dx%d: nav row missing action: %q", sz[0], sz[1], navRow)
+		}
 	}
 }
 

@@ -267,6 +267,13 @@ type Session interface {
 	Close() error
 }
 
+// SwitchableSession is optionally implemented by hosted SSH sessions that
+// support atomically switching from one attached Profile ID to another while
+// preserving the current profile if validation fails.
+type SwitchableSession interface {
+	SwitchCode(ctx context.Context, rawCode string) (Snapshot, error)
+}
+
 // DesktopSyncState describes the current local/online sync state for the
 // installed desktop client. Hosted SSH sessions do not implement
 // DesktopSyncSession.

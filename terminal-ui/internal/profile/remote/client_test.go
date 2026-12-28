@@ -15,14 +15,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"midnight-royale/internal/profile"
 	profilesqlite "midnight-royale/internal/profile/sqlite"
@@ -304,8 +300,8 @@ func TestDesktopOptInCreateResumeLinkOutboxChoiceAndRestart(t *testing.T) {
 	if code == "" || !desk1.Attached() || !desk1.DesktopSyncState().SyncEnabled || !desk1.DesktopSyncState().Remembered {
 		t.Fatalf("CreateDesktop state invalid: code=%q state=%+v", code, desk1.DesktopSyncState())
 	}
-	if res.Snapshot.Public {
-		t.Fatal("newly created profile must start Private")
+	if !res.Snapshot.Public {
+		t.Fatal("newly created profile with nickname must start Public")
 	}
 	// Because includeOutbox was false, legacy run MUST NOT have been uploaded!
 	if _, ok := res.Snapshot.Data.Best(progress.GrandRivieraHotel, "amy"); ok {
@@ -1361,59 +1357,31 @@ func TestRotateRecoveryRetryRestartManualBackupAndQueuePreservation(t *testing.T
 			return nil
 		}
 
-		m := ui.New(ui.Config{
-			Screen:               "collection",
-			DisableSave:          true,
-			Hosted:               false,
-			ReducedMotion:        true,
-			AdultContentAccepted: true,
-			Profile:              s,
-		}, &ui.Assets{})
-		m.Update(tea.WindowSizeMsg{Width: 104, Height: 40})
-
-		// Open Profile -> Manage -> Replace code via keyboard.
-		m.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Text: "p"})) // Summary
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))     // Manage
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))   // open Manage
-		// Manage buttons: 0=High scores, 1=Remember, 2=Turn off sync, 3=View Save Code, 4=Switch code, 5=Replace code.
-		for range 5 {
-			m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+		ch, err := s.BeginRotateCode(ctx)
+		if !errors.Is(err, profile.ErrLocalStorage) || ch.Token != "rotate-unsaved" {
+			t.Fatalf("BeginRotateCode = (%+v, %v), want rotate-unsaved + ErrLocalStorage", ch, err)
 		}
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})) // Replace code -> fails local save, shows recovery UI!
-
-		frame := ansi.Strip(m.View().Content)
-		if !strings.Contains(frame, "SAVE YOUR NEW CODE NOW") || !strings.Contains(frame, "old code is invalid") {
-			t.Fatal("UI did not enter SAVE YOUR NEW CODE NOW recovery view")
-		}
-		// Verify the code actually visible in the UI frame is the valid replacement code!
 		uiCode := s.LocalSaveCode()
-		if uiCode == "" || uiCode == created.SaveCode || !strings.Contains(frame, uiCode) {
-			t.Fatal("replacement code is not visibly accessible in UI recovery frame")
+		if uiCode == "" || uiCode == created.SaveCode || uiCode != ch.NewSaveCode {
+			t.Fatal("replacement code is not held in session after local save failure")
 		}
 		if _, err := s.VerifyExistingCode(ctx, uiCode); err != nil {
-			t.Fatal("code visible in UI failed verification against server")
+			t.Fatal("held replacement code failed verification against server")
 		}
 		if _, err := s.VerifyExistingCode(ctx, created.SaveCode); !errors.Is(err, profile.ErrCodeNotRecognized) {
 			t.Fatal("old code still accepted after server rotation")
 		}
 
-		// Esc MUST NOT dismiss recovery view or hide the code!
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
-		if !strings.Contains(ansi.Strip(m.View().Content), uiCode) {
-			t.Fatal("Esc dismissed unsaved replacement code from UI")
-		}
-
-		// Clear fault and trigger Retry local save via Tab -> Enter after quiet gap.
+		// Clear fault and retry local save without issuing another server rotation.
 		failCode = false
-		time.Sleep(300 * time.Millisecond)
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab})) // focus Retry local save
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-		afterRetry := ansi.Strip(m.View().Content)
-		if !strings.Contains(afterRetry, "Saved locally on this device.") {
-			t.Fatal("UI did not report local save success after Retry local save")
+		if err := s.RetrySaveRotatedCode(); err != nil {
+			t.Fatalf("RetrySaveRotatedCode: %v", err)
+		}
+		if s.DesktopSyncState().RotateSavePending {
+			t.Fatal("RotateSavePending still true after RetrySaveRotatedCode")
 		}
 		if proxy.Count("POST /api/profile/rotate") != 1 {
-			t.Fatalf("UI retry issued extra server rotation: count=%d", proxy.Count("POST /api/profile/rotate"))
+			t.Fatalf("retry issued extra server rotation: count=%d", proxy.Count("POST /api/profile/rotate"))
 		}
 	})
 }
@@ -1767,42 +1735,10 @@ func TestRotateNormalAndServerFailureHandling(t *testing.T) {
 			}
 			s.mu.Unlock()
 
-			// Drive rotation through real ui.Model so UI state + rendered text are verified
-			// against the real remote.Session!
+			// Exercise rotation failure handling directly on remote.Session.
 			interceptRotate.Store(true)
-			m := ui.New(ui.Config{
-				Screen:               "collection",
-				DisableSave:          true,
-				Hosted:               false,
-				ReducedMotion:        true,
-				AdultContentAccepted: true,
-				Profile:              s,
-			}, &ui.Assets{})
-			m.Update(tea.WindowSizeMsg{Width: 100, Height: 35})
-
-			m.Update(tea.KeyPressMsg(tea.Key{Code: 'p', Text: "p"}))
-			m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
-			m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-			for range 5 {
-				m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
-			}
-			m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-
-			frame := ansi.Strip(m.View().Content)
-			if !strings.Contains(frame, tc.wantUIMsg) {
-				t.Fatalf("UI frame missing expected message %q", tc.wantUIMsg)
-			}
-			if tc.wantUIViewLocal {
-				if !strings.Contains(frame, "PROFILE   /   LOCAL MODE") {
-					t.Fatal("uncertain/401 rotate failure did not transition UI to Local mode")
-				}
-			} else {
-				if !strings.Contains(frame, "MANAGE PROFILE") {
-					t.Fatal("definite 429 rejection unexpectedly left Manage view")
-				}
-				if !strings.Contains(frame, "Remember on launch: Off") {
-					t.Fatal("UI did not align Remember toggle with disarmed disk state")
-				}
+			if _, err := s.BeginRotateCode(ctx); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("BeginRotateCode err = %v, want %v", err, tc.wantErr)
 			}
 
 			st := s.DesktopSyncState()

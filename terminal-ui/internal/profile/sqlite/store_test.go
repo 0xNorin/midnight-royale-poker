@@ -259,12 +259,19 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 		t.Fatalf("page2 len=%d hasMore=%v err=%v", len(page2.Runs), page2.HasMore, err)
 	}
 
-	// Verify future leaderboard query reproduces 99,500 (including private in test,
-	// and excluding private when includePrivate=false).
+	// Verify leaderboard query reproduces 99,500 when Public (default with nickname),
+	// and excludes the profile after explicitly switching to Private.
 	rv, _ := st2.RosterVersion("grand-riviera-hotel")
 	pubRank, err := st2.QueryCohortRanking(ctx, "grand-riviera-hotel", rv, progress.RoyalScoreVersion, false)
-	if err != nil || len(pubRank) != 0 {
-		t.Fatalf("private profile leaked to public cohort ranking: %+v err=%v", pubRank, err)
+	if err != nil || len(pubRank) != 1 || pubRank[0].Rank != 1 || pubRank[0].Nickname != "NOVA_7" || pubRank[0].Total != 99500 {
+		t.Fatalf("public cohort ranking = %+v err=%v", pubRank, err)
+	}
+	if _, err := sess2.SetVisibility(ctx, false); err != nil {
+		t.Fatalf("SetVisibility(false): %v", err)
+	}
+	privCheck, err := st2.QueryCohortRanking(ctx, "grand-riviera-hotel", rv, progress.RoyalScoreVersion, false)
+	if err != nil || len(privCheck) != 0 {
+		t.Fatalf("private profile leaked to public cohort ranking: %+v err=%v", privCheck, err)
 	}
 	allRank, err := st2.QueryCohortRanking(ctx, "grand-riviera-hotel", rv, progress.RoyalScoreVersion, true)
 	if err != nil || len(allRank) != 1 || allRank[0].Rank != 1 || allRank[0].Nickname != "NOVA_7" || allRank[0].Total != 99500 {

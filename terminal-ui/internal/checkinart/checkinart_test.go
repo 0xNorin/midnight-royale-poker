@@ -43,4 +43,44 @@ func TestOpenEmbeddedCheckInPack(t *testing.T) {
 			t.Fatalf("side %d frame 3 diff cells = %d, want %d", side, diffs, len(sp.Deltas[2]))
 		}
 	}
+
+	// Verify area-downsampled concierge portrait for resize hint renders cleanly without mutating base.
+	sp56 := p.Sprite(56)
+	for _, outSide := range []int{24, 28, 32, 36} {
+		dst := make([]cell.Cell, outSide*(outSide/2))
+		sp56.DrawScaled(dst, outSide, outSide/2, 0, 0, outSide, 8)
+		nonZero := 0
+		for _, cl := range dst {
+			if cl.Rune != '▀' {
+				t.Fatalf("outSide=%d unexpected rune %q", outSide, cl.Rune)
+			}
+			if cl.FG != 0 || cl.BG != 0 {
+				nonZero++
+			}
+		}
+		if nonZero != len(dst) {
+			t.Fatalf("outSide=%d rendered %d/%d colored cells", outSide, nonZero, len(dst))
+		}
+	}
+
+	// Verify transparent compositing preserves untouched background cells around corners
+	// while painting opaque foreground pixels over the silhouette.
+	bgMarker := cell.Cell{Rune: ' ', FG: cell.RGB(1, 2, 3), BG: cell.RGB(10, 12, 24)}
+	dst := make([]cell.Cell, 40*20)
+	for i := range dst {
+		dst[i] = bgMarker
+	}
+	sp56.DrawScaledTransparent(dst, 40, 20, 0, 0, 40, 4)
+	if dst[0] != bgMarker || dst[39] != bgMarker {
+		t.Fatalf("expected outer transparent corners to stay untouched wallpaper: tl=%+v tr=%+v", dst[0], dst[39])
+	}
+	changed := 0
+	for _, cl := range dst {
+		if cl != bgMarker {
+			changed++
+		}
+	}
+	if changed < 250 || changed > 650 {
+		t.Fatalf("transparent concierge silhouette changed %d/800 cells, expected ~400-500", changed)
+	}
 }

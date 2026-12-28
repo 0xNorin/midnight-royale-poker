@@ -109,51 +109,100 @@ func splitCollectionBadge(name string) [2]string {
 	return [2]string{strings.Join(words[:mid], " "), strings.Join(words[mid:], " ")}
 }
 
+// pickerStartY computes the vertically centered starting row for Character
+// Selection inside rows [2 .. m.H-2] so tall terminals keep balanced margins
+// above and below the marquee/cards/controls without shifting when browsing
+// characters with 1-line vs 2-line intros.
+func (m *Model) pickerStartY() int {
+	bandTop := 2
+	bandH := max(1, m.H-3)
+	hsH := 0
+	if _, ok := m.collectionHighScoreLine(); ok {
+		hsH = 1
+	}
+	badgeH := 1
+	if m.H >= 38 {
+		badgeH = 4
+	}
+	btnRows := 1
+	if !m.Config.ASCII && m.H >= 40 {
+		btnRows = 2
+	}
+	// badge + 2 heading + 20 cards + 1 gap + 2 stable desc slot + 1 gap + btnRows + 1 gap + 1 pager
+	descSlot := 1
+	if m.H >= 42 {
+		descSlot = 2
+	}
+	blockH := hsH + badgeH + 2 + 20 + 1 + descSlot + 1 + btnRows + 1 + 1
+	return bandTop + max(0, (bandH-blockH)/2)
+}
+
 // Returns the heading row and card top; rendering and mouse hit registration
 // share these positions through the existing picker, never a second hit table.
 func (m *Model) collectionBadge(c *Canvas, t Theme) (headingY, cardTop int) {
 	ornament := m.sym("✦", "*")
+	wp := collectionWallpaper(m.SelectedCollection)
+	bgFallback := cell.Hex(t.BG)
+	baseY := m.pickerStartY()
 	offset := 0
 	if hs, ok := m.collectionHighScoreLine(); ok {
-		c.centerStyled(2, hs, t.Accent, t.BG, true)
+		c.centerStyledOverWallpaper(baseY, hs, cell.Hex(t.Accent), wp, bgFallback, true)
 		offset = 1
 	}
 	if m.H < 38 {
-		c.centerStyled(2+offset, ornament+" "+m.collection().Name+" "+ornament, t.Accent, t.BG, true)
-		return 3 + offset, 5 + offset // consume the old spacer; keep minimum-size cards/actions in place
+		c.centerStyledOverWallpaper(baseY+offset, ornament+" "+m.collection().Name+" "+ornament, cell.Hex(t.Accent), wp, bgFallback, true)
+		return baseY + 1 + offset, baseY + 3 + offset // consume the old spacer; keep minimum-size cards/actions in place
 	}
 	lines := splitCollectionBadge(m.collection().Name)
 	inner := max(cell.PlainWidth(lines[0]), cell.PlainWidth(lines[1])) + 4
 	if inner%2 == 0 {
 		inner++
 	} // a single centered ornament with equal solid arms
-	arm := (inner - 1) / 2
 	totalW := inner + 2
 	bx := max(0, (c.W-totalW)/2)
-	eq := '═'
 	if m.Config.ASCII {
-		eq = '='
+		arm := (inner - 1) / 2
+		c.putStyled(bx, baseY+offset, "+", t.Accent, t.BG, false)
+		c.putRepeat(bx+1, baseY+offset, '=', arm, t.Accent, t.BG, false)
+		c.putStyled(bx+1+arm, baseY+offset, ornament, t.Accent, t.BG, false)
+		c.putRepeat(bx+2+arm, baseY+offset, '=', arm, t.Accent, t.BG, false)
+		c.putStyled(bx+1+inner, baseY+offset, "+", t.Accent, t.BG, false)
+		for i, line := range lines {
+			lw := cell.PlainWidth(line)
+			left := (inner - lw) / 2
+			yy := baseY + 1 + offset + i
+			c.putStyled(bx, yy, "|", t.Accent, t.BG, true)
+			c.putRepeat(bx+1, yy, ' ', left, t.Accent, t.BG, true)
+			c.putStyled(bx+1+left, yy, line, t.Accent, t.BG, true)
+			c.putRepeat(bx+1+left+lw, yy, ' ', inner-left-lw, t.Accent, t.BG, true)
+			c.putStyled(bx+1+inner, yy, "|", t.Accent, t.BG, true)
+		}
+		c.putStyled(bx, baseY+3+offset, "+", t.Accent, t.BG, false)
+		c.putRepeat(bx+1, baseY+3+offset, '=', arm, t.Accent, t.BG, false)
+		c.putStyled(bx+1+arm, baseY+3+offset, ornament, t.Accent, t.BG, false)
+		c.putRepeat(bx+2+arm, baseY+3+offset, '=', arm, t.Accent, t.BG, false)
+		c.putStyled(bx+1+inner, baseY+3+offset, "+", t.Accent, t.BG, false)
+		return baseY + 4 + offset, baseY + 6 + offset
 	}
-	c.putStyled(bx, 2+offset, m.sym("╔", "+"), t.Accent, t.BG, false)
-	c.putRepeat(bx+1, 2+offset, eq, arm, t.Accent, t.BG, false)
-	c.putStyled(bx+1+arm, 2+offset, ornament, t.Accent, t.BG, false)
-	c.putRepeat(bx+2+arm, 2+offset, eq, arm, t.Accent, t.BG, false)
-	c.putStyled(bx+1+inner, 2+offset, m.sym("╗", "+"), t.Accent, t.BG, false)
-	vt := m.sym("║", "|")
+
+	// Stil A beveled mahogany & antique-brass hotel marquee (right-side shadow only
+	// so the "Choose your opponent" heading directly below stays clean and crisp).
+	const marqueeBG = "#1B192C"
+	c.drawStilAFrame(bx, baseY+offset, totalW, 4, amigaFrameOpts{
+		Accent:  cell.Hex(t.Accent),
+		FillBG:  cell.Hex(marqueeBG),
+		HasFill: true,
+	})
+	c.darkenRect(bx+totalW, baseY+1+offset, 1, 3, 35, 100)
 	for i, line := range lines {
 		lw := cell.PlainWidth(line)
 		left := (inner - lw) / 2
-		yy := 3 + offset + i
-		c.putStyled(bx, yy, vt, t.Accent, t.BG, true)
-		c.putRepeat(bx+1, yy, ' ', left, t.Accent, t.BG, true)
-		c.putStyled(bx+1+left, yy, line, t.Accent, t.BG, true)
-		c.putRepeat(bx+1+left+lw, yy, ' ', inner-left-lw, t.Accent, t.BG, true)
-		c.putStyled(bx+1+inner, yy, vt, t.Accent, t.BG, true)
+		yy := baseY + 1 + offset + i
+		fg := "#FFF4CE"
+		if i == 1 {
+			fg = t.Accent
+		}
+		c.putStyled(bx+1+left, yy, line, fg, marqueeBG, true)
 	}
-	c.putStyled(bx, 5+offset, m.sym("╚", "+"), t.Accent, t.BG, false)
-	c.putRepeat(bx+1, 5+offset, eq, arm, t.Accent, t.BG, false)
-	c.putStyled(bx+1+arm, 5+offset, ornament, t.Accent, t.BG, false)
-	c.putRepeat(bx+2+arm, 5+offset, eq, arm, t.Accent, t.BG, false)
-	c.putStyled(bx+1+inner, 5+offset, m.sym("╝", "+"), t.Accent, t.BG, false)
-	return 6 + offset, 8 + offset
+	return baseY + 4 + offset, baseY + 6 + offset
 }

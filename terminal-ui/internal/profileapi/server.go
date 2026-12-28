@@ -177,7 +177,7 @@ type runPayload struct {
 
 type createRequest struct {
 	Nickname string         `json:"nickname,omitempty"`
-	Public   bool           `json:"public,omitempty"`
+	Public   *bool          `json:"public,omitempty"`
 	Images   []imagePayload `json:"images,omitempty"`
 	Runs     []runPayload   `json:"runs,omitempty"`
 }
@@ -277,7 +277,7 @@ func writeProfileErr(w http.ResponseWriter, err error) {
 	setPrivateHeaders(w)
 	switch {
 	case errors.Is(err, profile.ErrInvalidCode):
-		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_code", Message: "Invalid Save Code format."})
+		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_code", Message: "Invalid Profile ID format."})
 	case errors.Is(err, profile.ErrInvalidNickname):
 		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_nickname", Message: "Invalid nickname."})
 	case errors.Is(err, profile.ErrIntegrityViolation):
@@ -365,11 +365,13 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeProfileErr(w, err)
 		return
 	}
-	if req.Public {
-		if snap, err := sess.SetVisibility(r.Context(), true); err == nil {
+	if req.Public != nil && *req.Public != res.Snapshot.Public {
+		if snap, err := sess.SetVisibility(r.Context(), *req.Public); err == nil {
 			res.Snapshot = snap
-			s.invalidateLeaderboardCache()
 		}
+	}
+	if res.Snapshot.Public {
+		s.invalidateLeaderboardCache()
 	}
 	writeJSON(w, http.StatusCreated, createResponse{SaveCode: res.SaveCode, Snapshot: res.Snapshot})
 }
@@ -378,7 +380,7 @@ func (s *Server) openAuthenticatedSession(w http.ResponseWriter, r *http.Request
 	code, ok := bearerSaveCode(r)
 	if !ok {
 		setPrivateHeaders(w)
-		writeJSON(w, http.StatusUnauthorized, apiError{Code: "missing_code", Message: "Authorization Bearer Save Code required."})
+		writeJSON(w, http.StatusUnauthorized, apiError{Code: "missing_code", Message: "Authorization Bearer Profile ID required."})
 		return nil, "", false
 	}
 	sess := s.store.NewSession(clientIP(r))
@@ -453,7 +455,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	code, ok := bearerSaveCode(r)
 	if !ok {
 		setPrivateHeaders(w)
-		writeJSON(w, http.StatusUnauthorized, apiError{Code: "missing_code", Message: "Authorization Bearer Save Code required."})
+		writeJSON(w, http.StatusUnauthorized, apiError{Code: "missing_code", Message: "Authorization Bearer Profile ID required."})
 		return
 	}
 	var req syncRequest

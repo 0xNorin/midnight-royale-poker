@@ -579,8 +579,37 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 	mutedHex := "#ABA6B7"
 	pinkHex := "#F692B5"
 
+	wp := collectionWallpaper(CollectionGrandRivieraHotel)
+	velvetBase := cell.Hex("#181828")
+	velvetHi := mixColor(velvetBase, wp.Hi, 48, 100)
+	rightX := ox + N + 5
+	rightW := (ox + W - 2) - rightX
+
+	if !m.Config.ASCII {
+		// Subtle 4x4 Ordered Bayer diagonal dither across the outer viewport.
+		c.drawBayerWallpaper(0, c.H-1, wp)
+	}
+
 	put := func(x, y int, s, fg, bg string, bold bool) {
 		c.putStyled(ox+x, oy+y, s, fg, bg, bold)
+	}
+	putVelvet := func(x, y int, s, fg string, bold bool) {
+		if m.Config.ASCII {
+			c.putStyled(ox+x, oy+y, s, fg, panelHex, bold)
+			return
+		}
+		yy := oy + y
+		xx := ox + x
+		if yy < 0 || yy >= c.H || xx < 0 || xx >= c.W {
+			return
+		}
+		var attr cell.Attr
+		if bold {
+			attr = cell.Bold
+		}
+		midX := min(c.W-1, xx+cell.PlainWidth(s)/2)
+		bgc := rectVelvetLocalBG(midX, yy, rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
+		cell.WritePlain(c.row(yy)[xx:], s, cell.Hex(fg), bgc, attr)
 	}
 	drawBox := func(x, y, w, h int, fg, fill string, rounded bool) {
 		var tl, tr, bl, br string
@@ -606,27 +635,49 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 		}
 	}
 
-	// Outer Midnight Royale hotel frame.
-	drawBox(1, 1, W-2, H-2, goldHex, panelHex, true)
-	put(5, 1, "  M I D N I G H T   R O Y A L E  ", brightGoldHex, panelHex, true)
-	put(W-14, 1, "  18+  ", brightGoldHex, panelHex, true)
+	// Outer Midnight Royale hotel frame (Stil A beveled mahogany & antique brass).
+	if m.Config.ASCII {
+		drawBox(1, 1, W-2, H-2, goldHex, panelHex, true)
+		put(5, 1, "  M I D N I G H T   R O Y A L E  ", brightGoldHex, panelHex, true)
+		put(W-14, 1, "  18+  ", brightGoldHex, panelHex, true)
+	} else {
+		c.drawStilAFrame(ox+1, oy+1, W-2, H-2, amigaFrameOpts{
+			Accent:     cell.Hex(goldHex),
+			FillBG:     cell.Hex(panelHex),
+			HasFill:    true,
+			DropShadow: true,
+		})
+		put(5, 1, "  M I D N I G H T   R O Y A L E  ", "#FFF2BC", "#4E241A", true)
+		put(W-14, 1, "  18+  ", "#FFF2BC", "#4E241A", true)
+		// Subtle diagonal Bayer velvet texture inside the right-hand menu column
+		// (left portrait frame stays solid panelHex so sp.Deltas wink cache stays untouched).
+		c.drawBayerRect(rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
+	}
 
 	// Left portrait frame with brass corner ornaments and bottom rail.
-	drawBox(3, 2, N+2, H-4, brassHex, panelHex, false)
 	diamond := m.sym("♦", "*")
 	heart := m.sym("♥", "*")
 	sparkle := m.sym("✦", "*")
-	hzCorner := m.sym("─", "-")
-	vtCorner := m.sym("│", "|")
-	for _, xc := range [2][2]int{{3, 1}, {N + 4, -1}} {
-		for _, yc := range [2][2]int{{2, 1}, {H - 3, -1}} {
-			x, dx := xc[0], xc[1]
-			y, dy := yc[0], yc[1]
-			put(x, y, diamond, goldHex, panelHex, false)
-			put(x+dx, y, hzCorner, brightGoldHex, panelHex, false)
-			put(x+2*dx, y, hzCorner, goldHex, panelHex, false)
-			put(x, y+dy, vtCorner, goldHex, panelHex, false)
+	if m.Config.ASCII {
+		drawBox(3, 2, N+2, H-4, brassHex, panelHex, false)
+		hzCorner := m.sym("─", "-")
+		vtCorner := m.sym("│", "|")
+		for _, xc := range [2][2]int{{3, 1}, {N + 4, -1}} {
+			for _, yc := range [2][2]int{{2, 1}, {H - 3, -1}} {
+				x, dx := xc[0], xc[1]
+				y, dy := yc[0], yc[1]
+				put(x, y, diamond, goldHex, panelHex, false)
+				put(x+dx, y, hzCorner, brightGoldHex, panelHex, false)
+				put(x+2*dx, y, hzCorner, goldHex, panelHex, false)
+				put(x, y+dy, vtCorner, goldHex, panelHex, false)
+			}
 		}
+	} else {
+		c.drawStilAFrame(ox+3, oy+2, N+2, H-4, amigaFrameOpts{
+			Accent:  cell.Hex(goldHex),
+			FillBG:  cell.Hex(panelHex),
+			HasFill: true,
+		})
 	}
 
 	if m.Config.ASCII {
@@ -660,12 +711,16 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 	}
 
 	rail := "  " + diamond + "  " + heart + "  " + diamond + "  "
-	put(N/2-1, H-3, rail, goldHex, panelHex, false)
+	railBG := panelHex
+	if !m.Config.ASCII {
+		railBG = "#2C1412"
+	}
+	put(N/2-1, H-3, rail, brightGoldHex, railBG, false)
 
 	// Right column centered at cx = (W + N + 4) / 2.
 	cx := (W + N + 4) / 2
-	mid := func(y int, s, fg, bg string, bold bool) {
-		put(cx-cell.PlainWidth(s)/2, y, s, fg, bg, bold)
+	midVelvet := func(y int, s, fg string, bold bool) {
+		putVelvet(cx-cell.PlainWidth(s)/2, y, s, fg, bold)
 	}
 
 	// Hotel service bell.
@@ -691,25 +746,28 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 				if px < 0 || px >= c.W {
 					continue
 				}
+				bgLocal := rectVelvetLocalBG(px, cy, rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
 				tc, bc := topRow[xx], botRow[xx]
-				if tc == ' ' {
-					tc = '.'
+				topC := checkInPalette[tc]
+				if tc == ' ' || tc == '.' {
+					topC = bgLocal
 				}
-				if bc == ' ' {
-					bc = '.'
+				botC := checkInPalette[bc]
+				if bc == ' ' || bc == '.' {
+					botC = bgLocal
 				}
 				c.Cells[cy*c.W+px] = cell.Cell{
 					Rune: '▀',
-					FG:   checkInPalette[tc],
-					BG:   checkInPalette[bc],
+					FG:   topC,
+					BG:   botC,
 				}
 			}
 		}
 	}
-	put(cx-11, by+2, diamond, brassHex, panelHex, false)
-	put(cx+10, by+1, sparkle, brassHex, panelHex, false)
+	putVelvet(cx-11, by+2, diamond, brassHex, false)
+	putVelvet(cx+10, by+1, sparkle, brightGoldHex, false)
 
-	mid(by+6, checkInHeading, brightGoldHex, panelHex, true)
+	midVelvet(by+6, checkInHeading, brightGoldHex, true)
 
 	top, low, accept, exitRow := checkInPositions(H)
 
@@ -732,7 +790,7 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 		errTop := max(by+8, top)
 		for i, line := range wrapped {
 			if errTop+i < accept-1 {
-				mid(errTop+i, line, creamHex, panelHex, false)
+				midVelvet(errTop+i, line, creamHex, false)
 			}
 		}
 		retryLabel := "Retry"
@@ -747,9 +805,9 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 		c.button(ax, ay, retryLabel, "adult-content-primary", m.AdultContentFocus == 0, pt)
 		c.button(ax+retryW+gap, ay, exitLabel, "adult-content-exit", m.AdultContentFocus == 1, pt)
 		hint := m.sym("↑ ↓  Choose       Esc  Exit", "Tab  Choose       Esc  Exit")
-		mid(exitRow, hint, mutedHex, panelHex, false)
+		midVelvet(exitRow, hint, mutedHex, false)
 	} else {
-		mid(top-2, checkInSubheading, creamHex, panelHex, false)
+		midVelvet(top-2, checkInSubheading, creamHex, false)
 
 		options := [2]struct {
 			mode sfw.Mode
@@ -764,56 +822,203 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 		ptr := m.sym("▸", ">")
 		for _, opt := range options {
 			hot := m.checkInChoice == opt.mode
-			borderFg := unselectedHex
-			if hot {
-				borderFg = goldHex
+			hov := c.HoverID == opt.id
+			bx := ox + cx - 17
+			byy := oy + opt.y
+
+			if m.Config.ASCII {
+				borderFg := unselectedHex
+				if hot {
+					borderFg = goldHex
+				}
+				drawBox(cx-17, opt.y, 35, 4, borderFg, panelHex, true)
+				prefix := "    "
+				rowFg, rowBg := creamHex, panelHex
+				if hot {
+					prefix = "  " + ptr + " "
+					rowFg, rowBg = bgHex, goldHex
+				}
+				rowText := prefix + opt.name
+				if pad := 33 - cell.PlainWidth(rowText); pad > 0 {
+					rowText += strings.Repeat(" ", pad)
+				}
+				put(cx-16, opt.y+1, rowText, rowFg, rowBg, hot)
+				descFg := mutedHex
+				if hot {
+					descFg = creamHex
+				}
+				put(cx-5, opt.y+2, opt.desc, descFg, panelHex, false)
+			} else if hot {
+				// Raised 3D Deluxe Paint selector plaque (exact 35 x 4 footprint!).
+				isNSFW := opt.mode == sfw.ModeNSFW
+				cardBg := cell.Hex("#25213A")
+				barBg := cell.Hex("#DAB24A")
+				barFg := cell.Hex("#12100A")
+				bHi := cell.Hex("#FFE8A0")
+				bSh := cell.Hex("#8A6422")
+				if isNSFW {
+					cardBg = cell.Hex("#2E182B")
+					barBg = cell.Hex("#C8446C")
+					barFg = cell.Hex("#FCF6F8")
+					bHi = cell.Hex("#FF9CC0")
+					bSh = cell.Hex("#78223E")
+				}
+				c.fillColor(bx+1, byy+1, 33, 2, cardBg)
+				setC := func(xx, yy int, r rune, fg, bg cell.Color, bold bool) {
+					if yy >= 0 && yy < c.H && xx >= 0 && xx < c.W {
+						var attr cell.Attr
+						if bold {
+							attr = cell.Bold
+						}
+						c.row(yy)[xx] = cell.Cell{Rune: r, FG: fg, BG: bg, Attr: attr}
+					}
+				}
+				vbg := func(xx, yy int) cell.Color {
+					return rectVelvetLocalBG(xx, yy, rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
+				}
+				setC(bx, byy, '┏', cell.Hex("#FFFFFF"), vbg(bx, byy), true)
+				for i := 1; i < 34; i++ {
+					setC(bx+i, byy, '━', bHi, vbg(bx+i, byy), true)
+					setC(bx+i, byy+3, '━', bSh, vbg(bx+i, byy+3), true)
+				}
+				setC(bx+34, byy, '┓', bSh, vbg(bx+34, byy), true)
+				setC(bx, byy+1, '┃', bHi, barBg, true)
+				rowText := "  " + ptr + " " + opt.name
+				if pad := 33 - cell.PlainWidth(rowText); pad > 0 {
+					rowText += strings.Repeat(" ", pad)
+				}
+				if byy+1 >= 0 && byy+1 < c.H && bx+1 >= 0 && bx+1 < c.W {
+					cell.WritePlain(c.row(byy + 1)[bx+1:min(c.W, bx+34)], rowText, barFg, barBg, cell.Bold)
+				}
+				setC(bx+34, byy+1, '┃', bSh, barBg, true)
+				setC(bx, byy+2, '┃', bHi, cardBg, true)
+				if byy+2 >= 0 && byy+2 < c.H && ox+cx-5 >= 0 && ox+cx-5 < c.W {
+					cell.WritePlain(c.row(byy + 2)[ox+cx-5:min(c.W, bx+34)], opt.desc, cell.Hex(creamHex), cardBg, 0)
+				}
+				setC(bx+34, byy+2, '┃', bSh, cardBg, true)
+				setC(bx, byy+3, '┗', bHi, vbg(bx, byy+3), true)
+				setC(bx+34, byy+3, '┛', bSh, vbg(bx+34, byy+3), true)
+				if bx+35 < ox+W-2 {
+					setC(bx+35, byy+1, '▌', amigaShadowBG, vbg(bx+35, byy+1), false)
+					setC(bx+35, byy+2, '▌', amigaShadowBG, vbg(bx+35, byy+2), false)
+				}
+			} else {
+				// Recessed inactive Amiga velvet plaque.
+				cardBg := cell.Hex("#131222")
+				bTop := cell.Hex("#262138")
+				bBot := cell.Hex("#4A4260")
+				nameFg := cell.Hex("#C8C2D4")
+				if hov {
+					bTop = cell.Hex("#78669E")
+					bBot = cell.Hex("#9A86C0")
+					nameFg = cell.Hex("#FFFFFF")
+				}
+				c.fillColor(bx+1, byy+1, 33, 2, cardBg)
+				setC := func(xx, yy int, r rune, fg, bg cell.Color) {
+					if yy >= 0 && yy < c.H && xx >= 0 && xx < c.W {
+						c.row(yy)[xx] = cell.Cell{Rune: r, FG: fg, BG: bg}
+					}
+				}
+				vbg := func(xx, yy int) cell.Color {
+					return rectVelvetLocalBG(xx, yy, rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
+				}
+				setC(bx, byy, '╭', bTop, vbg(bx, byy))
+				for i := 1; i < 34; i++ {
+					setC(bx+i, byy, '─', bTop, vbg(bx+i, byy))
+					setC(bx+i, byy+3, '─', bBot, vbg(bx+i, byy+3))
+				}
+				setC(bx+34, byy, '╮', bTop, vbg(bx+34, byy))
+				setC(bx, byy+1, '│', bTop, cardBg)
+				rowText := "    " + opt.name
+				if pad := 33 - cell.PlainWidth(rowText); pad > 0 {
+					rowText += strings.Repeat(" ", pad)
+				}
+				if byy+1 >= 0 && byy+1 < c.H && bx+1 >= 0 && bx+1 < c.W {
+					cell.WritePlain(c.row(byy + 1)[bx+1:min(c.W, bx+34)], rowText, nameFg, cardBg, 0)
+				}
+				setC(bx+34, byy+1, '│', bBot, cardBg)
+				setC(bx, byy+2, '│', bTop, cardBg)
+				if byy+2 >= 0 && byy+2 < c.H && ox+cx-5 >= 0 && ox+cx-5 < c.W {
+					cell.WritePlain(c.row(byy + 2)[ox+cx-5:min(c.W, bx+34)], opt.desc, cell.Hex(mutedHex), cardBg, 0)
+				}
+				setC(bx+34, byy+2, '│', bBot, cardBg)
+				setC(bx, byy+3, '╰', bTop, vbg(bx, byy+3))
+				setC(bx+34, byy+3, '╯', bBot, vbg(bx+34, byy+3))
 			}
-			drawBox(cx-17, opt.y, 35, 4, borderFg, panelHex, true)
-			prefix := "    "
-			rowFg, rowBg := creamHex, panelHex
-			if hot {
-				prefix = "  " + ptr + " "
-				rowFg, rowBg = bgHex, goldHex
-			}
-			rowText := prefix + opt.name
-			if pad := 33 - cell.PlainWidth(rowText); pad > 0 {
-				rowText += strings.Repeat(" ", pad)
-			}
-			put(cx-16, opt.y+1, rowText, rowFg, rowBg, hot)
-			descFg := mutedHex
-			if hot {
-				descFg = creamHex
-			}
-			put(cx-5, opt.y+2, opt.desc, descFg, panelHex, false)
-			c.hit(opt.id, ox+cx-17, oy+opt.y, 35, 4)
+			c.hit(opt.id, bx, byy, 35, 4)
 		}
 
 		qy := (low + 4 + accept) / 2
 		if m.checkInChoice == sfw.ModeNSFW {
-			mid(qy, checkInNSFWQuote, pinkHex, panelHex, true)
+			midVelvet(qy, checkInNSFWQuote, pinkHex, true)
 		} else {
-			mid(qy, checkInSFWQuote, brightGoldHex, panelHex, true)
+			midVelvet(qy, checkInSFWQuote, brightGoldHex, true)
 		}
 
-		divY := accept
+		divY := accept - 1
 		if H >= 38 {
-			divY = accept - 1
+			divY = accept - 2
 		}
 		divider := m.sym("─────────────   ♦   ─────────────", "-------------   *   -------------")
-		mid(divY, divider, brassHex, panelHex, false)
+		midVelvet(divY, divider, brassHex, false)
 
 		contLabel := checkInContinue
 		if m.Config.ASCII {
 			contLabel = checkInContinueASC
+			contFg, contBg := goldHex, panelHex
+			if c.HoverID == "adult-content-primary" {
+				contFg, contBg = bgHex, goldHex
+			}
+			contW := cell.PlainWidth(contLabel)
+			contX := cx - contW/2
+			put(contX, accept+1, contLabel, contFg, contBg, true)
+			c.hit("adult-content-primary", ox+cx-17, oy+accept+1, 35, 1)
+		} else {
+			// Approved 2-row Arcade Keycap CTA (fits cleanly in all 4 Check-in sizes!).
+			// Width is kept to 34 cols (1-cell bevel on each side of the 32-col label)
+			// so even at 100x35 it stays strictly inside the mahogany outer rail.
+			kind := arcadeEmerald
+			if m.checkInChoice == sfw.ModeNSFW {
+				kind = arcadeCrimson
+			}
+			pal := arcadePaletteFor(kind)
+			active := c.HoverID == "adult-content-primary"
+			hi, mid, sh := pal.hi, pal.mid, pal.sh
+			if active {
+				hi, mid, sh = amigaFocusHi, amigaFocusMid, amigaFocusSh
+			}
+			bw := cell.PlainWidth(contLabel) + 2
+			bx := ox + cx - bw/2
+			by0 := oy + accept
+			vbg := func(xx, yy int) cell.Color {
+				return rectVelvetLocalBG(xx, yy, rightX, oy+2, rightW, H-4, velvetBase, velvetHi)
+			}
+			if by0 >= 0 && by0 < c.H && bx >= 0 && bx+bw <= c.W {
+				row0 := c.row(by0)
+				row0[bx] = cell.Cell{Rune: '▌', FG: hi, BG: pal.fill}
+				cell.WritePlain(row0[bx+1:bx+bw-1], contLabel, pal.txt, pal.fill, cell.Bold)
+				row0[bx+bw-1] = cell.Cell{Rune: '▐', FG: mid, BG: pal.fill}
+				if bx+bw < ox+W-2 {
+					row0[bx+bw] = cell.Cell{Rune: '▌', FG: amigaShadowBG, BG: vbg(bx+bw, by0)}
+				}
+			}
+			if by0+1 >= 0 && by0+1 < c.H && bx >= 0 && bx+bw <= c.W {
+				row1 := c.row(by0 + 1)
+				leftEdge := mid
+				if active {
+					leftEdge = amigaFocusMid
+				}
+				row1[bx] = cell.Cell{Rune: '▀', FG: leftEdge, BG: vbg(bx, by0+1)}
+				for i := 1; i < bw-1; i++ {
+					row1[bx+i] = cell.Cell{Rune: '▀', FG: sh, BG: vbg(bx+i, by0+1)}
+				}
+				row1[bx+bw-1] = cell.Cell{Rune: '▀', FG: amigaShadowBG, BG: vbg(bx+bw-1, by0+1)}
+				if bx+bw < ox+W-2 {
+					row1[bx+bw] = cell.Cell{Rune: '▘', FG: amigaShadowBG, BG: vbg(bx+bw, by0+1)}
+				}
+			}
+			c.hit("adult-content-primary", bx, by0, bw, 2)
 		}
-		contFg, contBg := goldHex, panelHex
-		if c.HoverID == "adult-content-primary" {
-			contFg, contBg = bgHex, goldHex
-		}
-		contW := cell.PlainWidth(contLabel)
-		contX := cx - contW/2
-		put(contX, accept+1, contLabel, contFg, contBg, true)
-		c.hit("adult-content-primary", ox+cx-17, oy+accept+1, 35, 1)
 
 		chooseHint := m.sym("↑ ↓  Choose", "Up/Down Choose")
 		exitHint := "Esc  Exit"
@@ -823,13 +1028,13 @@ func (m *Model) adultContent(c *Canvas, t Theme) {
 		}
 		totalW := cell.PlainWidth(chooseHint) + len(gapStr) + cell.PlainWidth(exitHint)
 		fx := cx - totalW/2
-		put(fx, exitRow, chooseHint+gapStr, mutedHex, panelHex, false)
+		putVelvet(fx, exitRow, chooseHint+gapStr, mutedHex, false)
 		exitX := fx + cell.PlainWidth(chooseHint) + len(gapStr)
-		exitFg, exitBg := mutedHex, panelHex
 		if c.HoverID == "adult-content-exit" {
-			exitFg, exitBg = bgHex, goldHex
+			put(exitX, exitRow, exitHint, bgHex, goldHex, true)
+		} else {
+			putVelvet(exitX, exitRow, exitHint, mutedHex, false)
 		}
-		put(exitX, exitRow, exitHint, exitFg, exitBg, c.HoverID == "adult-content-exit")
 		c.hit("adult-content-exit", ox+exitX, oy+exitRow, cell.PlainWidth(exitHint), 1)
 	}
 

@@ -22,8 +22,8 @@ func TestIntroDecorAndCollectionBadge(t *testing.T) {
 			if !strings.Contains(rendered, "✦ Grand Riviera Hotel Collection ✦") {
 				t.Fatal("missing compact collection badge")
 			}
-		} else if !strings.Contains(rendered, "GRAND RIVIERA") || !strings.Contains(rendered, "HOTEL COLLECTION") || !strings.Contains(rendered, "╔") {
-			t.Fatal("missing full double-line badge")
+		} else if !strings.Contains(rendered, "GRAND RIVIERA") || !strings.Contains(rendered, "HOTEL COLLECTION") || !strings.Contains(rendered, "╭") {
+			t.Fatal("missing full Stil A mahogany/brass collection marquee")
 		}
 		if !strings.Contains(rendered, "Choose your opponent") {
 			t.Fatal("heading lost")

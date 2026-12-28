@@ -38,14 +38,12 @@ func plainLineSegment(t *testing.T, m *Model, y, x, width int) string {
 }
 
 func TestCompletedMarkerReservesCardHeaderAboveUnchangedFace(t *testing.T) {
-	for _, size := range [][2]int{{100, 35}, {104, 40}} {
+	for _, size := range [][2]int{{100, 35}, {104, 40}, {104, 50}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			m := completedCardModel(t, "select", "amy")
 			m.resize(size[0], size[1])
-			tileX, tileY := (size[0]-94)/2, 5
-			if size[1] >= 38 {
-				tileY = 8
-			}
+			tileX := (size[0] - 94) / 2
+			_, tileY := m.collectionBadge(newCanvas(m.W, m.H, m.theme().BG), m.theme())
 			header := plainLineSegment(t, m, tileY+1, tileX+1, 28)
 			if !strings.Contains(header, "COMPLETED") {
 				t.Fatalf("upper-right COMPLETED marker missing: %q", header)
@@ -61,7 +59,8 @@ func TestCompletedMarkerReservesCardHeaderAboveUnchangedFace(t *testing.T) {
 			if strings.Contains(plainView(m), "COMPLETE") && !strings.Contains(plainView(m), "COMPLETED") {
 				t.Fatal("legacy COMPLETE status was rendered instead of exact COMPLETED label")
 			}
-			wantGold := paint(" COMPLETED ", "#DDB979", m.theme().BG, true)
+			// COMPLETED marker is rendered in bold retro gold (#DDB979) on the card header strip.
+			wantGold := paint(" COMPLETED ", "#DDB979", "#28223D", true)
 			if !m.render().shows(tileY+1, wantGold) {
 				t.Fatal("COMPLETED marker is not rendered in retro gold")
 			}

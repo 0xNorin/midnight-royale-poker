@@ -151,22 +151,22 @@ func TestHighScoresHTTPFetcherTopTenAndSanitization(t *testing.T) {
 		t.Fatalf("Grand Riviera modal accent = %q, want %q", got, collectionAccent(CollectionGrandRivieraHotel))
 	}
 
-	// Switch to Azure Palms inside modal: modal accent turns cyan and Azure entry renders.
+	// Switch to Azure Palms inside modal: modal accent turns cyan, real entry ranks #1 ahead of arcade seeds.
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
 	if got := m.highScoresTheme(m.theme()).Accent; got != collectionAccent(CollectionAzurePalmsResort) {
 		t.Fatalf("Azure modal accent = %q, want %q", got, collectionAccent(CollectionAzurePalmsResort))
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "CYAN1") || !strings.Contains(plain, "115,000") {
-		t.Fatalf("Azure leaderboard missing CYAN1/115,000:\n%s", plain)
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "CYAN1") || !strings.Contains(plain, "115,000") || !strings.Contains(plain, "VIC") || strings.Contains(plain, "JAX") {
+		t.Fatalf("Azure leaderboard should show CYAN1 #1 followed by arcade seeds through BOB (pushing JAX off):\n%s", plain)
 	}
 
-	// Switch to Starlight Lodge: modal accent turns green and empty state displays cleanly.
+	// Switch to Starlight Lodge: modal accent turns green and displays classic arcade Hall of Fame seeds.
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyRight}))
 	if got := m.highScoresTheme(m.theme()).Accent; got != collectionAccent(CollectionStarlightLodge) {
 		t.Fatalf("Starlight modal accent = %q, want %q", got, collectionAccent(CollectionStarlightLodge))
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "No public high scores") {
-		t.Fatalf("Starlight empty state missing:\n%s", plain)
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "C64") || !strings.Contains(plain, "10,000") || !strings.Contains(plain, "AMY") || !strings.Contains(plain, "500") {
+		t.Fatalf("Starlight arcade seeds missing:\n%s", plain)
 	}
 
 	// Closing with Esc preserves the underlying selected collection.
@@ -274,7 +274,7 @@ func TestHighScoresFitsAllSizesAndASCII(t *testing.T) {
 				// Inspect the modal's own interior/border rectangle (excluding the
 				// underlying collection artwork frame behind the modal).
 				mw := min(76, sz[0]-6)
-				const mh = 23
+				const mh = 22
 				mx, my := (sz[0]-mw)/2, (sz[1]-mh)/2
 				for row := my; row < my+mh; row++ {
 					runes := []rune(lines[row])
@@ -287,5 +287,51 @@ func TestHighScoresFitsAllSizesAndASCII(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHighScoresArcadeSeedsTieBreakAndFalloff(t *testing.T) {
+	// Equal score: real player ranks #1 ahead of seed ACE (#2), and two tied real players share #1.
+	board := CollectionHighScores{
+		ID:         CollectionGrandRivieraHotel,
+		Name:       "Grand Riviera Hotel Collection",
+		RosterSize: 12,
+		MaxScore:   120000,
+		Entries: []HighScoreEntry{
+			{Rank: 1, Nickname: "REAL1", Total: 10000},
+			{Rank: 1, Nickname: "REAL2", Total: 10000},
+		},
+	}
+	got := HighScoresDisplayEntries(board, 1)
+	if len(got) != 10 {
+		t.Fatalf("len = %d, want 10", len(got))
+	}
+	if got[0].Nickname != "REAL1" || got[0].Rank != 1 || got[1].Nickname != "REAL2" || got[1].Rank != 1 {
+		t.Fatalf("tied real players must both be #1 ahead of seed: %+v", got[:3])
+	}
+	if got[2].Nickname != "ACE" || got[2].Rank != 3 || got[9].Nickname != "ZAP" {
+		t.Fatalf("seeds should follow real entries and drop bottom two seeds (C64, AAA): %+v", got)
+	}
+
+	// 10 real players >= 500 push every arcade seed off the Top 10.
+	full := CollectionHighScores{
+		ID:         CollectionGrandRivieraHotel,
+		RosterSize: 12,
+		MaxScore:   120000,
+	}
+	for i := range 10 {
+		full.Entries = append(full.Entries, HighScoreEntry{Rank: i + 1, Nickname: fmt.Sprintf("P%02d", i+1), Total: 50000 - i*500})
+	}
+	gotFull := HighScoresDisplayEntries(full, 1)
+	for _, e := range gotFull {
+		if !strings.HasPrefix(e.Nickname, "P") {
+			t.Fatalf("seed %q remained after 10 higher real entries: %+v", e.Nickname, gotFull)
+		}
+	}
+
+	// Non-matching score_version falls back cleanly to empty state without seeding.
+	empty := CollectionHighScores{ID: CollectionGrandRivieraHotel, RosterSize: 12, MaxScore: 120000}
+	if gotV2 := HighScoresDisplayEntries(empty, 2); len(gotV2) != 0 {
+		t.Fatalf("unexpected seeds for score_version=2: %+v", gotV2)
 	}
 }

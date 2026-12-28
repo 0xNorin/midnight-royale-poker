@@ -179,4 +179,81 @@ func TestPredecodeSFXAndHeadroomVolumes(t *testing.T) {
 	if made[2].volume <= 0 || made[2].volume >= made[1].volume {
 		t.Fatalf("card-slide volume = %v, want attenuated below standard sfx %v", made[2].volume, made[1].volume)
 	}
+	if made[0].bufferSize != streamPlayerBufferBytes {
+		t.Fatalf("music bufferSize = %d, want %d", made[0].bufferSize, streamPlayerBufferBytes)
+	}
+	if made[1].bufferSize != sfxPlayerBufferBytes || made[2].bufferSize != sfxPlayerBufferBytes {
+		t.Fatalf("predecoded sfx bufferSizes = %d/%d, want %d", made[1].bufferSize, made[2].bufferSize, sfxPlayerBufferBytes)
+	}
+}
+
+// TestEmbeddedAmbienceFilesDecodeAndLoop verifies all 15 embedded local
+// ambience tracks decode cleanly as 44.1 kHz Ogg Vorbis and loop without error.
+func TestEmbeddedAmbienceFilesDecodeAndLoop(t *testing.T) {
+	for _, id := range sfx.AmbienceNames {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			raw, err := sound.Ambience.ReadFile("ambience/" + id + ".ogg")
+			if err != nil {
+				t.Fatalf("missing embedded ambience %q: %v", id, err)
+			}
+			st, err := newStream(raw, true)
+			if err != nil {
+				t.Fatalf("newStream(%q): %v", id, err)
+			}
+			buf := make([]byte, 32768)
+			if n, err := st.Read(buf); err != nil || n != len(buf) {
+				t.Fatalf("stream read(%q) = (%d, %v), want (%d, nil)", id, n, err, len(buf))
+			}
+		})
+	}
+}
+
+// TestAmbienceLifecycleCrossfadeAndMute verifies desktop ambience starts,
+// crossfades on scene change, stops cleanly, and silences all players on mute.
+func TestAmbienceLifecycleCrossfadeAndMute(t *testing.T) {
+	var made []*fakePlayer
+	e := testEngine(func(io.Reader) player {
+		p := &fakePlayer{}
+		made = append(made, p)
+		return p
+	})
+	e.PlayAmbience("fireplace", -7.5)
+	if len(made) != 1 || !made[0].IsPlaying() {
+		t.Fatalf("PlayAmbience fireplace: created=%d playing=%v", len(made), len(made) > 0 && made[0].IsPlaying())
+	}
+	if made[0].bufferSize != streamPlayerBufferBytes {
+		t.Fatalf("ambience bufferSize = %d, want %d", made[0].bufferSize, streamPlayerBufferBytes)
+	}
+
+	// Repeating the same ambience ID keeps the active player instead of restarting.
+	e.PlayAmbience("fireplace", -6.0)
+	if len(made) != 1 {
+		t.Fatalf("repeat fireplace created second player: %d", len(made))
+	}
+
+	// Switching to a different ambience starts a second looping player and tracks
+	// the outgoing player so SetEnabled(false) stops both immediately.
+	e.PlayAmbience("coastal", -4.0)
+	if len(made) != 2 || !made[1].IsPlaying() {
+		t.Fatalf("switch to coastal: created=%d playing=%v", len(made), len(made) > 1 && made[1].IsPlaying())
+	}
+
+	e.SetEnabled(false)
+	for i, p := range made {
+		if p.IsPlaying() {
+			t.Fatalf("ambience player %d still playing after mute", i)
+		}
+	}
+
+	// Re-enabling and stopping immediately works cleanly.
+	e.SetEnabled(true)
+	e.PlayAmbience("rain-city", -3.5)
+	if len(made) != 3 || !made[2].IsPlaying() {
+		t.Fatalf("re-enabled PlayAmbience: created=%d", len(made))
+	}
+	e.StopAmbience(0)
+	if made[2].IsPlaying() {
+		t.Fatal("StopAmbience(0) did not stop active player")
+	}
 }

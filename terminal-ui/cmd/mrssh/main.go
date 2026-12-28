@@ -55,7 +55,7 @@ func resolveVersion() string {
 			return v
 		}
 	}
-	return "3.1.0"
+	return "3.1.1"
 }
 
 func run(args []string) error {
@@ -353,6 +353,7 @@ func (a *sqliteHighScoresAdapter) FetchHighScores(ctx context.Context) (ui.HighS
 	}
 	out := ui.HighScoresResponse{
 		GeneratedAtUnix: time.Now().UTC().Unix(),
+		ScoreVersion:    progress.RoyalScoreVersion,
 		Collections:     make(map[ui.CollectionID]ui.CollectionHighScores, len(cols)),
 	}
 	for _, col := range cols {

@@ -65,6 +65,7 @@ type memProfileSession struct {
 	rec                *memProfileRecord
 	pendingMerge       *memProfileRecord
 	pendingToken       string
+	pendingCode        string
 	pendingRotate      [32]byte
 	pendingRotTok      string
 	canRevealLocalCode bool
@@ -82,14 +83,14 @@ func (s *memProfileSession) Snapshot() profile.Snapshot {
 		return profile.Snapshot{
 			Data:               progress.NewData(),
 			RetentionDays:      s.store.retentionDays,
-			CanRevealLocalCode: s.canRevealLocalCode,
+			CanRevealLocalCode: s.localCode != "",
 		}
 	}
 	return profile.Snapshot{
 		Attached:           true,
 		Nickname:           s.rec.nickname,
 		Public:             s.rec.public,
-		CanRevealLocalCode: s.canRevealLocalCode,
+		CanRevealLocalCode: s.localCode != "" || s.canRevealLocalCode,
 		Data:               s.rec.data,
 		LastCollectionID:   s.rec.lastCol,
 		LastCharacterID:    s.rec.lastChar,
@@ -113,6 +114,7 @@ func (s *memProfileSession) Create(_ context.Context, rawNick string) (profile.C
 		id:         newRunID(),
 		digest:     digest,
 		nickname:   nick,
+		public:     nick != "",
 		data:       progress.NewData(),
 		lastActive: time.Now().UTC(),
 	}
@@ -134,6 +136,7 @@ func (s *memProfileSession) Create(_ context.Context, rawNick string) (profile.C
 	s.store.profiles[digest] = rec
 	s.store.reservations.TryAcquire(rec.id, s.sessID)
 	s.rec = rec
+	s.localCode = formatted
 	s.journal.Clear()
 	return profile.CreateResult{SaveCode: formatted, Snapshot: s.Snapshot()}, nil
 }
@@ -145,7 +148,7 @@ func (s *memProfileSession) PrepareRestore(_ context.Context, rawCode string) (p
 	if err := s.store.limiter.AllowVerify(s.sessID, s.ip); err != nil {
 		return profile.RestoreChallenge{}, err
 	}
-	norm, _, err := profile.NormalizeCode(rawCode)
+	norm, formatted, err := profile.NormalizeCode(rawCode)
 	if err != nil {
 		return profile.RestoreChallenge{}, err
 	}
@@ -165,6 +168,7 @@ func (s *memProfileSession) PrepareRestore(_ context.Context, rawCode string) (p
 	if stats.HasRewards {
 		s.pendingMerge = rec
 		s.pendingToken = newRunID()
+		s.pendingCode = formatted
 		return profile.RestoreChallenge{
 			Token:       s.pendingToken,
 			Nickname:    rec.nickname,
@@ -174,7 +178,40 @@ func (s *memProfileSession) PrepareRestore(_ context.Context, rawCode string) (p
 		}, nil
 	}
 	s.rec = rec
+	s.localCode = formatted
 	return profile.RestoreChallenge{Nickname: rec.nickname, Snapshot: s.Snapshot()}, nil
+}
+
+func (s *memProfileSession) SwitchCode(_ context.Context, rawCode string) (profile.Snapshot, error) {
+	if !s.store.available {
+		return profile.Snapshot{}, profile.ErrStorageUnavailable
+	}
+	norm, formatted, err := profile.NormalizeCode(rawCode)
+	if err != nil {
+		return profile.Snapshot{}, err
+	}
+	digest, err := profile.HashCode(norm)
+	if err != nil {
+		return profile.Snapshot{}, err
+	}
+	rec, ok := s.store.profiles[digest]
+	if !ok {
+		return profile.Snapshot{}, profile.ErrCodeNotRecognized
+	}
+	if s.rec != nil && s.rec.id == rec.id {
+		s.localCode = formatted
+		return s.Snapshot(), nil
+	}
+	if !s.store.reservations.TryAcquire(rec.id, s.sessID) {
+		return profile.Snapshot{}, profile.ErrProfileInUse
+	}
+	if s.rec != nil {
+		s.store.reservations.Release(s.rec.id, s.sessID)
+	}
+	s.rec = rec
+	s.localCode = formatted
+	s.journal.Clear()
+	return s.Snapshot(), nil
 }
 
 func (s *memProfileSession) ConfirmRestore(_ context.Context, token string) (profile.Snapshot, error) {
@@ -198,8 +235,10 @@ func (s *memProfileSession) ConfirmRestore(_ context.Context, token string) (pro
 		rec.lastCol, rec.lastChar = r.CollectionID, r.CharacterID
 	}
 	s.rec = rec
+	s.localCode = s.pendingCode
 	s.pendingMerge = nil
 	s.pendingToken = ""
+	s.pendingCode = ""
 	s.journal.Clear()
 	return s.Snapshot(), nil
 }
@@ -214,6 +253,7 @@ func (s *memProfileSession) CancelRestore(_ context.Context, token string) error
 	s.store.reservations.Release(s.pendingMerge.id, s.sessID)
 	s.pendingMerge = nil
 	s.pendingToken = ""
+	s.pendingCode = ""
 	return nil
 }
 
@@ -333,6 +373,7 @@ func (s *memProfileSession) Delete(_ context.Context, rawCode string) error {
 	delete(s.store.profiles, s.rec.digest)
 	s.store.reservations.Release(s.rec.id, s.sessID)
 	s.rec = nil
+	s.localCode = ""
 	s.journal.Clear()
 	return nil
 }
@@ -350,6 +391,7 @@ func (s *memProfileSession) Close() error {
 		s.store.reservations.Release(s.pendingMerge.id, s.sessID)
 		s.pendingMerge = nil
 	}
+	s.localCode = ""
 	s.journal.Clear()
 	return nil
 }
@@ -388,14 +430,12 @@ func TestProfileHeaderPlacementTabOrderMouseAndEscRestore(t *testing.T) {
 		m := profileUIModel(t, st.NewSession("10.0.0.1"), "collection")
 		m.resize(sz[0], sz[1])
 
-		// Header row 0 shows centered Profile control without disturbing title or HIGH SCORE.
 		c := m.render()
 		row0 := ansi.Strip(c.lines()[0])
 		if !strings.Contains(row0, "MIDNIGHT ROYALE") || !strings.Contains(row0, "P Profile · Guest") {
 			t.Fatalf("%dx%d row 0 = %q, want title and Profile control", sz[0], sz[1], row0)
 		}
 
-		// Collection Tab cycles artwork -> High Scores -> Profile -> artwork; Enter retains default when artwork focused.
 		if m.CollectionProfileFocus || m.CollectionHighScoresFocus {
 			t.Fatal("Collection focus flags should default false")
 		}
@@ -412,30 +452,26 @@ func TestProfileHeaderPlacementTabOrderMouseAndEscRestore(t *testing.T) {
 			t.Fatal("third Tab on collection did not return focus to artwork")
 		}
 
-		// One keystroke 'p' opens Profile directly from first collection screen.
+		// One keystroke 'p' opens Profile directly onto the single Nickname start view.
 		sendKey(m, tea.Key{Code: 'p', Text: "p"})
-		if m.Modal != "profile" || m.profile.view != profileViewGuest {
+		if m.Modal != "profile" || m.profile.view != profileViewStart {
 			t.Fatalf("P from collection: modal=%q view=%v", m.Modal, m.profile.view)
 		}
-		// Header hits MUST be hidden behind the modal.
 		mc := m.render()
 		for _, h := range mc.Hits {
 			if h.ID == "profile" {
 				t.Fatal("header profile hit leaked through modal")
 			}
 		}
-		// Esc restores exact originating screen and focus.
 		sendKey(m, tea.Key{Code: tea.KeyEscape})
 		if m.Modal != "" || m.Screen != "collection" || m.CollectionProfileFocus {
 			t.Fatalf("Esc did not restore collection: modal=%q screen=%q focus=%v", m.Modal, m.Screen, m.CollectionProfileFocus)
 		}
 
-		// Enter on collection opens select (existing default).
 		sendKey(m, tea.Key{Code: tea.KeyEnter})
 		if m.Screen != "select" {
 			t.Fatalf("Enter on collection = %q, want select", m.Screen)
 		}
-		// Move to character index 2 (Ruby), verify Tab visits cards -> 5 buttons -> Profile as final stop.
 		sendKey(m, tea.Key{Code: tea.KeyRight})
 		sendKey(m, tea.Key{Code: tea.KeyRight})
 		if m.Selected != 2 {
@@ -447,7 +483,6 @@ func TestProfileHeaderPlacementTabOrderMouseAndEscRestore(t *testing.T) {
 				t.Fatalf("Tab step: SelectFocus=%d want %d", m.SelectFocus, wantFocus)
 			}
 		}
-		// Activate focused Profile control with Enter, then Esc restores exact character & focus!
 		sendKey(m, tea.Key{Code: tea.KeyEnter})
 		if m.Modal != "profile" {
 			t.Fatal("Enter on focused Profile button in select did not open Profile")
@@ -457,7 +492,6 @@ func TestProfileHeaderPlacementTabOrderMouseAndEscRestore(t *testing.T) {
 			t.Fatalf("Esc did not restore select state: modal=%q screen=%q sel=%d focus=%d", m.Modal, m.Screen, m.Selected, m.SelectFocus)
 		}
 
-		// Mouse click on header Profile button opens Profile too.
 		sc := m.render()
 		var profHit Hit
 		for _, h := range sc.Hits {
@@ -477,198 +511,159 @@ func TestProfileHeaderPlacementTabOrderMouseAndEscRestore(t *testing.T) {
 	}
 }
 
-func TestProfileCreateRevealNicknameRotateDeleteAndInputPriority(t *testing.T) {
+func TestProfileOneStepCreateReadySummaryToggleAndSwitch(t *testing.T) {
 	st := newMemProfileStore()
 	now := time.Unix(1750000000, 0).UTC()
 	m := profileUIModel(t, st.NewSession("10.0.0.1"), "collection")
 	m.nowFunc = func() time.Time { return now }
 
-	// Open Profile -> Create Save Code.
-	sendKey(m, tea.Key{Code: 'p', Text: "p"})
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Create Save Code
-	if m.profile.view != profileViewCreateForm {
-		t.Fatalf("view = %v, want profileViewCreateForm", m.profile.view)
+	// Seed a second profile to verify Switch Profile later.
+	other := st.NewSession("10.0.0.9")
+	otherRes, err := other.Create(context.Background(), "ACE")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Retention notice shown BEFORE creating anything.
-	createFrame := ansi.Strip(m.render().String())
-	if !strings.Contains(createFrame, "365 days") {
-		t.Fatalf("retention rule missing before create:\n%s", createFrame)
+	_ = other.Close()
+
+	// 1. Open Profile -> directly focused on Nickname input!
+	sendKey(m, tea.Key{Code: 'p', Text: "p"})
+	if m.profile.view != profileViewStart {
+		t.Fatalf("view = %v, want profileViewStart", m.profile.view)
+	}
+	startFrame := ansi.Strip(m.render().String())
+	if !strings.Contains(startFrame, "High Scores") || !strings.Contains(startFrame, "Create Profile") {
+		t.Fatalf("start view missing expected copy:\n%s", startFrame)
 	}
 
 	// Typing 'q' inside nickname MUST type 'Q', NEVER quit the game!
 	typeText(m, "q")
-	if m.Screen == exitScreen || m.QuitRequested {
-		t.Fatal("typing 'q' in nickname input triggered global quit")
+	if m.Screen == exitScreen || m.QuitRequested || m.profile.input != "Q" {
+		t.Fatalf("typing 'q' failed: screen=%q input=%q", m.Screen, m.profile.input)
 	}
-	if m.profile.input != "Q" {
-		t.Fatalf("nickname input = %q, want Q", m.profile.input)
-	}
-	// Backspace and type NOVA_7; reject invalid paste with ANSI escape/emoji as a whole.
 	sendKey(m, tea.Key{Code: tea.KeyBackspace})
+	// Invalid ANSI paste rejected cleanly.
 	_, _ = m.Update(tea.PasteMsg{Content: "\x1b[31mBAD"})
 	if m.profile.input != "" || m.profile.errMsg == "" {
-		t.Fatalf("ANSI escape paste was not rejected: input=%q err=%q", m.profile.input, m.profile.errMsg)
+		t.Fatalf("ANSI escape paste not rejected: input=%q err=%q", m.profile.input, m.profile.errMsg)
 	}
-	_, _ = m.Update(tea.PasteMsg{Content: "nova_7"})
-	if m.profile.input != "NOVA_7" {
-		t.Fatalf("valid nickname paste = %q, want NOVA_7", m.profile.input)
-	}
-
-	// Submit Create -> reveals 34-char Save Code on one unbroken line.
+	// Empty Enter requires a nickname.
 	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if m.profile.view != profileViewCodeReveal {
-		t.Fatalf("view = %v, want profileViewCodeReveal (err=%q)", m.profile.view, m.profile.errMsg)
-	}
-	code := m.profile.revealedCode
-	if len(code) != 34 {
-		t.Fatalf("revealed code len=%d (%q), want 34", len(code), code)
-	}
-	revealFrame := ansi.Strip(m.render().String())
-	if !strings.Contains(revealFrame, code) || !strings.Contains(revealFrame, "Copy to clipboard") || !strings.Contains(revealFrame, "I've saved it") {
-		t.Fatalf("code reveal screen missing unbroken code or buttons:\n%s", revealFrame)
+	if m.profile.view != profileViewStart || m.profile.errMsg == "" {
+		t.Fatalf("empty create did not prompt for nickname: view=%v err=%q", m.profile.view, m.profile.errMsg)
 	}
 
-	// Key repeat & immediate buffered Enter MUST NOT auto-copy or dismiss the Save Code!
-	_, repeatCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter, IsRepeat: true}))
-	_, bufferedCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if m.profile.view != profileViewCodeReveal {
-		t.Fatal("buffered/repeated Enter prematurely dismissed Save Code reveal")
+	// Type NORIN and press Enter -> instant Profile Ready with 16-char ID + SSH Login!
+	_, _ = m.Update(tea.PasteMsg{Content: "norin"})
+	if m.profile.input != "NORIN" {
+		t.Fatalf("nickname = %q, want NORIN", m.profile.input)
 	}
-	if len(collectOSC52Clipboard(repeatCmd)) != 0 || len(collectOSC52Clipboard(bufferedCmd)) != 0 || m.profile.infoMsg != "" {
-		t.Fatalf("buffered/repeated Enter prematurely triggered clipboard copy: info=%q", m.profile.infoMsg)
+	sendKey(m, tea.Key{Code: tea.KeyEnter})
+	if m.profile.view != profileViewReady || !m.profile.fromCreate {
+		t.Fatalf("view = %v fromCreate=%v, want profileViewReady (err=%q)", m.profile.view, m.profile.fromCreate, m.profile.errMsg)
 	}
-	// Esc also does not accidentally dismiss revealed code.
+	id := m.profile.revealedCode
+	if len(id) != profile.CodeSymbols {
+		t.Fatalf("Profile ID len=%d (%q), want %d", len(id), id, profile.CodeSymbols)
+	}
+	wantSSH := "ssh " + id + "@play.0xnorin.app"
+	readyFrame := ansi.Strip(m.render().String())
+	for _, want := range []string{"P R O F I L E   R E A D Y", id, wantSSH, "Copy SSH", "Copy ID", "Done"} {
+		if !strings.Contains(readyFrame, want) {
+			t.Fatalf("Ready screen missing %q:\n%s", want, readyFrame)
+		}
+	}
+	if !m.Profile.Snapshot().Public {
+		t.Fatal("newly created profile with nickname must default to Public high scores")
+	}
+
+	// Buffered/repeated Enter and Esc must not accidentally dismiss Ready.
+	_, repCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter, IsRepeat: true}))
+	_, bufCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if m.profile.view != profileViewReady || len(collectOSC52Clipboard(repCmd)) != 0 || len(collectOSC52Clipboard(bufCmd)) != 0 {
+		t.Fatal("buffered/repeated Enter bypassed Ready guard")
+	}
 	sendKey(m, tea.Key{Code: tea.KeyEscape})
-	if m.profile.view != profileViewCodeReveal {
-		t.Fatal("Esc prematurely dismissed newly created Save Code")
+	if m.profile.view != profileViewReady {
+		t.Fatal("Esc prematurely dismissed newly created Profile Ready screen")
 	}
-	// After quiet gap, Enter on default focus (Copy to clipboard) copies exact code without dismissing.
+
+	// After quiet gap: Enter copies SSH login; Tab + Enter copies Profile ID; Tab + Enter closes!
 	now = now.Add(300 * time.Millisecond)
-	_, copyCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if m.profile.view != profileViewCodeReveal {
-		t.Fatalf("Enter on Copy to clipboard unexpectedly dismissed reveal: view=%v", m.profile.view)
+	_, sshCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if got := collectOSC52Clipboard(sshCmd); len(got) != 1 || got[0] != wantSSH {
+		t.Fatalf("Copy SSH OSC 52 = %q, want [%q]", got, wantSSH)
 	}
-	if got := collectOSC52Clipboard(copyCmd); len(got) != 1 || got[0] != code {
-		t.Fatalf("Copy to clipboard OSC 52 payload = %q, want [%q]", got, code)
-	}
-	if !strings.Contains(ansi.Strip(m.render().String()), "Copied Save Code to clipboard.") {
-		t.Fatal("Copy to clipboard confirmation message missing after copy")
-	}
-	// Tab to "I've saved it" and press Enter -> confirms and wipes code from memory/frames!
 	sendKey(m, tea.Key{Code: tea.KeyTab})
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
+	_, idCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if got := collectOSC52Clipboard(idCmd); len(got) != 1 || got[0] != id {
+		t.Fatalf("Copy ID OSC 52 = %q, want [%q]", got, id)
+	}
+	sendKey(m, tea.Key{Code: tea.KeyTab})
+	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Done -> closes straight back to game!
+	if m.Modal != "" {
+		t.Fatalf("Done did not close modal: modal=%q", m.Modal)
+	}
+	if got := m.profileHeaderLabel(); got != "P Profile · NORIN" {
+		t.Fatalf("header after create = %q, want 'P Profile · NORIN'", got)
+	}
+
+	// 2. Reopen Profile -> Summary masks ID by default, exposes direct toggles, and has NO Delete button!
+	sendKey(m, tea.Key{Code: 'p', Text: "p"})
 	if m.profile.view != profileViewSummary {
-		t.Fatalf("after I've saved it: view=%v, want Summary", m.profile.view)
+		t.Fatalf("reopen view=%v, want Summary", m.profile.view)
 	}
-	if m.profile.revealedCode != "" {
-		t.Fatal("revealed Save Code was not wiped after dismissal")
+	sumFrame := ansi.Strip(m.render().String())
+	if strings.Contains(sumFrame, id) {
+		t.Fatalf("Summary must mask Profile ID by default:\n%s", sumFrame)
 	}
-	summaryFrame := ansi.Strip(m.render().String())
-	if strings.Contains(summaryFrame, code) {
-		t.Fatal("Save Code leaked into Summary frame")
+	if strings.Contains(sumFrame, "Delete") {
+		t.Fatalf("Summary must not show Delete option:\n%s", sumFrame)
 	}
-	for _, want := range []string{"PROFILE   /   NOVA_7", "Grand Riviera Hotel", "Azure Palms Resort", "Starlight Lodge", "0/144"} {
-		if !strings.Contains(summaryFrame, want) {
-			t.Fatalf("Summary missing %q:\n%s", want, summaryFrame)
+	for _, want := range []string{"NORIN", "ssh ••••@play.0xnorin.app", "High scores: Public", "Copy SSH", "Show ID", "Switch Profile"} {
+		if !strings.Contains(sumFrame, want) {
+			t.Fatalf("Summary missing %q:\n%s", want, sumFrame)
 		}
 	}
 
-	// Record a 0 score on Chloe and verify Summary shows "0" (not "—").
-	m.Save.Earn(progress.GrandRivieraHotel, "chloe", 5)
-	m.Save.RecordBest(progress.GrandRivieraHotel, "chloe", 0)
-	zeroFrame := ansi.Strip(m.render().String())
-	if !strings.Contains(zeroFrame, "1/12") || !strings.Contains(zeroFrame, "4/144") {
-		t.Fatalf("zero score summary incorrect:\n%s", zeroFrame)
+	// Toggle Public -> Private directly from Summary.
+	m.profileActivate("profile:toggle-visibility")
+	if m.Profile.Snapshot().Public {
+		t.Fatal("visibility toggle did not switch Public -> Private")
 	}
 
-	// Clear nickname -> header switches to "P Profile · Saved".
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Nickname button (focus 0)
-	if m.profile.view != profileViewNickname {
-		t.Fatalf("view=%v want Nickname", m.profile.view)
+	// Show ID reveals both fields and Esc wipes cleanly back to Summary.
+	m.profileActivate("profile:show-id")
+	if m.profile.view != profileViewReady || m.profile.fromCreate {
+		t.Fatalf("Show ID view=%v fromCreate=%v", m.profile.view, m.profile.fromCreate)
 	}
-	sendKey(m, tea.Key{Code: tea.KeyTab}) // Save
-	sendKey(m, tea.Key{Code: tea.KeyTab}) // Clear
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if m.profile.view != profileViewSummary || m.Profile.Snapshot().Nickname != "" {
-		t.Fatalf("clear nickname failed: view=%v nick=%q", m.profile.view, m.Profile.Snapshot().Nickname)
+	if !strings.Contains(ansi.Strip(m.render().String()), wantSSH) {
+		t.Fatal("Show ID view missing SSH login command")
 	}
-	if got := m.profileHeaderLabel(); got != "P Profile · Saved" {
-		t.Fatalf("unnamed header label = %q, want 'P Profile · Saved'", got)
+	sendKey(m, tea.Key{Code: tea.KeyEscape})
+	if m.profile.view != profileViewSummary || m.profile.revealedCode != "" {
+		t.Fatalf("Esc from Show ID failed: view=%v revealed=%q", m.profile.view, m.profile.revealedCode)
 	}
 
-	// Manage -> Replace code -> confirm switches code.
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Manage button
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // open Manage
-	if m.profile.view != profileViewManage {
-		t.Fatalf("view=%v want Manage", m.profile.view)
+	// 3. Switch Profile by pasting the full SSH command ("ssh <id>@play.0xnorin.app")!
+	m.profileActivate("profile:enter-start")
+	if m.profile.view != profileViewEnterID {
+		t.Fatalf("Switch Profile view=%v want profileViewEnterID", m.profile.view)
 	}
-	// Toggle High scores visibility Private -> Public.
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // High scores: Private -> Public
-	if !m.Profile.Snapshot().Public {
-		t.Fatal("Manage High scores toggle did not switch to Public")
-	}
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Replace code
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // open Replace code
-	if m.profile.view != profileViewRotateReveal {
-		t.Fatalf("view=%v want RotateReveal", m.profile.view)
-	}
-	rotatedCode := m.profile.revealedCode
-	if rotatedCode == "" || rotatedCode == code {
-		t.Fatalf("unexpected rotated code: %q", rotatedCode)
-	}
-	rotFrame := ansi.Strip(m.render().String())
-	if !strings.Contains(rotFrame, "Copy to clipboard") || !strings.Contains(rotFrame, "Use new code") || !strings.Contains(rotFrame, "Cancel") {
-		t.Fatalf("rotate reveal missing expected buttons:\n%s", rotFrame)
-	}
-	// 'c' shortcut copies rotated Save Code without confirming or cancelling.
-	_, rotCopyCmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Text: "c"}))
-	if got := collectOSC52Clipboard(rotCopyCmd); len(got) != 1 || got[0] != rotatedCode {
-		t.Fatalf("rotate 'c' clipboard payload = %q, want [%q]", got, rotatedCode)
-	}
-	now = now.Add(300 * time.Millisecond)
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Use new code
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // confirm rotate
-	if m.profile.view != profileViewManage || m.profile.revealedCode != "" {
-		t.Fatalf("confirm rotate failed: view=%v code=%q", m.profile.view, m.profile.revealedCode)
-	}
-
-	// Manage -> Delete profile: requires re-entering current Save Code (masked).
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Replace code
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Delete profile
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // open Delete
-	if m.profile.view != profileViewDelete {
-		t.Fatalf("view=%v want Delete", m.profile.view)
-	}
-	// Paste old (invalidated) code -> rejected, stays attached.
-	_, _ = m.Update(tea.PasteMsg{Content: code})
-	delFrame := ansi.Strip(m.render().String())
-	if strings.Contains(delFrame, code[:8]) {
-		t.Fatal("Save Code plaintext echoed in masked Delete input!")
+	_, _ = m.Update(tea.PasteMsg{Content: "ssh " + otherRes.SaveCode + "@play.0xnorin.app"})
+	enterFrame := ansi.Strip(m.render().String())
+	if strings.Contains(enterFrame, otherRes.SaveCode[:6]) || !strings.Contains(enterFrame, "****************") {
+		t.Fatalf("Enter Profile ID was not masked properly:\n%s", enterFrame)
 	}
 	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if !m.Profile.Attached() || !strings.Contains(m.profile.errMsg, "not recognized") {
-		t.Fatalf("old code unexpectedly accepted for deletion: attached=%v err=%q", m.Profile.Attached(), m.profile.errMsg)
-	}
-	// Clear via BlurMsg, then paste current rotated code -> deletes & returns to fresh Guest.
-	_, _ = m.Update(tea.BlurMsg{})
-	if m.profile.input != "" {
-		t.Fatal("BlurMsg did not clear sensitive code input")
-	}
-	_, _ = m.Update(tea.PasteMsg{Content: rotatedCode})
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if m.Modal != "" || m.Profile.Attached() {
-		t.Fatalf("Delete did not close & reset to guest: modal=%q attached=%v", m.Modal, m.Profile.Attached())
-	}
-	if len(m.Save.Character(progress.GrandRivieraHotel, "chloe").EarnedImages) != 0 {
-		t.Fatal("Delete did not wipe session progress")
+	if m.Modal != "" || m.profileBanner != "Welcome back, ACE" || m.Profile.Snapshot().Nickname != "ACE" {
+		t.Fatalf("Switch Profile failed: modal=%q banner=%q nick=%q", m.Modal, m.profileBanner, m.Profile.Snapshot().Nickname)
 	}
 }
 
-func TestProfileEnterCodeMaskingMergeCancelAndCtrlC(t *testing.T) {
+func TestProfileEnterIDMaskingMergeCancelAndCtrlC(t *testing.T) {
 	st := newMemProfileStore()
 	ctx := context.Background()
 
-	// Seed an existing profile NOVA_7 with Amy best 9,500.
 	sOwner := st.NewSession("10.0.0.1")
 	created, err := sOwner.Create(ctx, "NOVA_7")
 	if err != nil {
@@ -680,7 +675,6 @@ func TestProfileEnterCodeMaskingMergeCancelAndCtrlC(t *testing.T) {
 	})
 	_ = sOwner.Close()
 
-	// Guest earns a reward in memory, then opens Enter code.
 	guestSess := st.NewSession("10.0.0.2")
 	_ = guestSess.RecordRun(ctx, profile.RunEvent{
 		RunID: newRunID(), CollectionID: progress.GrandRivieraHotel, CharacterID: "chloe",
@@ -688,65 +682,56 @@ func TestProfileEnterCodeMaskingMergeCancelAndCtrlC(t *testing.T) {
 	})
 
 	m := profileUIModel(t, guestSess, "select")
-	m.Config.ASCII = true // also exercise ASCII borders & separators
+	m.Config.ASCII = true
 	if got := m.profileHeaderLabel(); got != "P Profile - Guest" {
 		t.Fatalf("ASCII header label = %q, want 'P Profile - Guest'", got)
 	}
 
 	sendKey(m, tea.Key{Code: 'p', Text: "p"})
-	sendKey(m, tea.Key{Code: tea.KeyTab})   // Enter code
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // open Enter code
-	if m.profile.view != profileViewEnterCode {
-		t.Fatalf("view=%v want EnterCode", m.profile.view)
+	m.profileActivate("profile:enter-start")
+	if m.profile.view != profileViewEnterID {
+		t.Fatalf("view=%v want profileViewEnterID", m.profile.view)
 	}
 
-	// Reject multi-line paste without triggering submit.
+	// Reject multi-line and overlong paste cleanly.
 	_, _ = m.Update(tea.PasteMsg{Content: created.SaveCode + "\n"})
-	if m.profile.view != profileViewEnterCode || m.profile.input != "" || m.profile.errMsg == "" {
-		t.Fatalf("multi-line paste not rejected cleanly: view=%v input=%q err=%q", m.profile.view, m.profile.input, m.profile.errMsg)
+	if m.profile.view != profileViewEnterID || m.profile.input != "" || m.profile.errMsg == "" {
+		t.Fatalf("multi-line paste not rejected: view=%v input=%q err=%q", m.profile.view, m.profile.input, m.profile.errMsg)
 	}
-	// Reject overlong (>64B) paste.
-	_, _ = m.Update(tea.PasteMsg{Content: strings.Repeat("A", 65)})
+	_, _ = m.Update(tea.PasteMsg{Content: strings.Repeat("A", 129)})
 	if m.profile.input != "" || m.profile.errMsg == "" {
 		t.Fatal("overlong paste not rejected")
 	}
 
-	// Valid paste -> masked display (no plaintext code on screen) -> Enter -> Merge confirm.
+	// Blur wipes masked input.
 	_, _ = m.Update(tea.PasteMsg{Content: created.SaveCode})
-	enterFrame := ansi.Strip(m.render().String())
-	if strings.Contains(enterFrame, created.SaveCode[:8]) || !strings.Contains(enterFrame, "****-****") {
-		t.Fatalf("Enter code frame not properly masked:\n%s", enterFrame)
+	_, _ = m.Update(tea.BlurMsg{})
+	if m.profile.input != "" {
+		t.Fatal("BlurMsg did not clear sensitive Profile ID input")
 	}
-	// Resize during entry -> stays centered and intact.
+
+	// Valid paste -> Merge Confirm -> Cancel preserves guest state -> Retry -> Add & Continue merges both!
+	_, _ = m.Update(tea.PasteMsg{Content: created.SaveCode})
 	m.resize(100, 35)
 	_ = m.render().String()
 	sendKey(m, tea.Key{Code: tea.KeyEnter})
 	if m.profile.view != profileViewMergeConfirm {
 		t.Fatalf("view=%v want MergeConfirm (err=%q)", m.profile.view, m.profile.errMsg)
 	}
-	mergeFrame := ansi.Strip(m.render().String())
-	if !strings.Contains(mergeFrame, "Add this session's progress to NOVA_7?") {
-		t.Fatalf("merge prompt wording mismatch:\n%s", mergeFrame)
+	if !strings.Contains(ansi.Strip(m.render().String()), "Add this session's progress to NOVA_7?") {
+		t.Fatal("merge prompt wording mismatch")
+	}
+	m.profileActivate("profile:merge-cancel")
+	if m.profile.view != profileViewStart || m.Profile.Attached() || !m.Profile.GuestStats().HasRewards {
+		t.Fatalf("Cancel merge altered guest state: view=%v attached=%v", m.profile.view, m.Profile.Attached())
 	}
 
-	// Cancel keeps guest progress untouched and releases reservation.
-	sendKey(m, tea.Key{Code: tea.KeyTab}) // Cancel
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if m.profile.view != profileViewGuest || m.Profile.Attached() || !m.Profile.GuestStats().HasRewards {
-		t.Fatalf("Cancel merge altered guest state: view=%v attached=%v stats=%+v", m.profile.view, m.Profile.Attached(), m.Profile.GuestStats())
-	}
-
-	// Retry restore and choose Add and continue.
-	sendKey(m, tea.Key{Code: tea.KeyTab})
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
+	m.profileActivate("profile:enter-start")
 	_, _ = m.Update(tea.PasteMsg{Content: created.SaveCode})
 	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Add and continue
-	if m.Modal != "" || !m.Profile.Attached() {
-		t.Fatalf("merge confirm did not attach & close: modal=%q attached=%v", m.Modal, m.Profile.Attached())
-	}
-	if m.profileBanner != "Welcome back, NOVA_7" {
-		t.Fatalf("profileBanner = %q, want 'Welcome back, NOVA_7'", m.profileBanner)
+	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Add & Continue
+	if m.Modal != "" || !m.Profile.Attached() || m.profileBanner != "Welcome back, NOVA_7" {
+		t.Fatalf("merge confirm failed: modal=%q attached=%v banner=%q", m.Modal, m.Profile.Attached(), m.profileBanner)
 	}
 	if best, ok := m.Save.Best(progress.GrandRivieraHotel, "amy"); !ok || best != 9500 {
 		t.Fatalf("merged amy best = (%d, %v), want (9500, true)", best, ok)
@@ -762,9 +747,9 @@ func TestProfileEnterCodeMaskingMergeCancelAndCtrlC(t *testing.T) {
 		t.Fatal("stale profileOpResultMsg executed")
 	}
 
-	// Ctrl+C still quits deliberately even when Profile text input is focused.
+	// Ctrl+C still quits even when Profile text input is focused.
 	sendKey(m, tea.Key{Code: 'p', Text: "p"})
-	sendKey(m, tea.Key{Code: tea.KeyEnter}) // Nickname input focused
+	m.profileActivate("profile:nickname-start")
 	sendKey(m, tea.Key{Code: 'c', Mod: tea.ModCtrl})
 	if m.Screen != exitScreen {
 		t.Fatalf("Ctrl+C in Profile text input did not open exit screen: screen=%q", m.Screen)
@@ -782,7 +767,7 @@ func TestGuestFirstVictoryHintPendingSaveRetryAndUnavailableUI(t *testing.T) {
 		t.Fatal("unavailable modal missing degraded copy")
 	}
 
-	// 2. First guest victory shows one-time footer hint, keeping 3 victory choices intact.
+	// 2. First guest victory shows one-time footer hint.
 	st := newMemProfileStore()
 	m := profileUIModel(t, st.NewSession("10.0.0.2"), "game")
 	m.Phase = "victory"
@@ -791,7 +776,6 @@ func TestGuestFirstVictoryHintPendingSaveRetryAndUnavailableUI(t *testing.T) {
 	if !strings.Contains(foot, "Save progress from Character Selection with P.") {
 		t.Fatalf("first guest victory footer missing hint: %q", foot)
 	}
-	// Leaving victory marks hint shown so a second victory does not nag again.
 	m.goScreen("select")
 	if m.guestVictoryHintPending || !m.guestVictoryHintShown {
 		t.Fatalf("hint flags after leaving victory: pending=%v shown=%v", m.guestVictoryHintPending, m.guestVictoryHintShown)
@@ -820,124 +804,13 @@ func TestGuestFirstVictoryHintPendingSaveRetryAndUnavailableUI(t *testing.T) {
 	if !strings.Contains(vText, "Not saved") || !strings.Contains(vText, "Retry save") {
 		t.Fatalf("victory modal missing retry UI:\n%s", vText)
 	}
-	// playAgain blocked while pending save unresolved.
 	m2.playAgain()
 	if m2.Phase != "victory" {
 		t.Fatal("playAgain bypassed pending save error")
 	}
-	// Retry succeeds via victoryActivateID("retry-save").
 	m2.victoryActivateID("retry-save")
 	if m2.HasPendingMilestoneSave() {
 		t.Fatal("retry-save did not clear pending milestone")
-	}
-}
-
-func TestDesktopProfileVisibilityViewCodeSwitchAndBackgroundSync(t *testing.T) {
-	st := newMemProfileStore()
-	sess := st.NewSession("127.0.0.1").(*memProfileSession)
-	sess.canRevealLocalCode = true
-	sess.immediateRotate = true
-	created, err := sess.Create(context.Background(), "DESKTOP1")
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	sess.localCode = created.SaveCode
-
-	// Create a second SSH profile we can switch to later.
-	other := st.NewSession("10.0.0.9").(*memProfileSession)
-	otherRes, err := other.Create(context.Background(), "SSH_ACE")
-	if err != nil {
-		t.Fatalf("Create other: %v", err)
-	}
-	_ = other.Close()
-
-	m := profileUIModel(t, sess, "select")
-	m.Config.Hosted = false
-	m.resize(100, 35) // tight minimum viewport must wrap buttons cleanly
-
-	// 1. Open Profile -> Manage -> toggle High scores visibility Private <-> Public.
-	sendKey(m, tea.Key{Code: 'p', Text: "p"})
-	if m.profile.view != profileViewSummary {
-		t.Fatalf("view = %v, want Summary", m.profile.view)
-	}
-	m.profileActivate("profile:manage-start")
-	if m.profile.view != profileViewManage {
-		t.Fatalf("view = %v, want Manage", m.profile.view)
-	}
-	manageTxt := ansi.Strip(m.render().String())
-	for _, want := range []string{"High scores: Private", "View Save Code", "Switch code", "Replace code", "Delete profile"} {
-		if !strings.Contains(manageTxt, want) {
-			t.Fatalf("100x35 Manage view missing %q:\n%s", want, manageTxt)
-		}
-	}
-	m.profileActivate("profile:toggle-visibility")
-	if !sess.Snapshot().Public {
-		t.Fatal("expected Public=true after visibility toggle")
-	}
-	if !strings.Contains(ansi.Strip(m.render().String()), "High scores: Public") {
-		t.Fatal("Manage button did not update to High scores: Public")
-	}
-
-	// 2. View Save Code reveals local code for reinstall/SSH, offers Copy to clipboard, and Esc wipes it immediately.
-	m.profileActivate("profile:view-local-code")
-	if m.profile.view != profileViewLocalCode {
-		t.Fatalf("view = %v, want LocalCode", m.profile.view)
-	}
-	localTxt := ansi.Strip(m.render().String())
-	if !strings.Contains(localTxt, created.SaveCode) || !strings.Contains(localTxt, "Copy to clipboard") || !strings.Contains(localTxt, "Back") {
-		t.Fatalf("View Save Code modal missing code or buttons:\n%s", localTxt)
-	}
-	sendKey(m, tea.Key{Code: tea.KeyEscape})
-	if m.profile.view != profileViewManage || m.profile.revealedCode != "" {
-		t.Fatalf("after Esc from View Save Code: view=%v revealed=%q", m.profile.view, m.profile.revealedCode)
-	}
-
-	// 3. Immediate desktop Replace code shows honest local-device wording, Copy to clipboard, and I've saved it.
-	m.profileActivate("profile:rotate-start")
-	if m.profile.view != profileViewRotateReveal {
-		t.Fatalf("view = %v, want RotateReveal", m.profile.view)
-	}
-	rotTxt := ansi.Strip(m.render().String())
-	if !strings.Contains(rotTxt, "Saved locally on this device") || !strings.Contains(rotTxt, "Copy to clipboard") || !strings.Contains(rotTxt, "I've saved it") {
-		t.Fatalf("desktop rotate wording mismatch:\n%s", rotTxt)
-	}
-	m.profileActivate("profile:rotate-confirm")
-	if m.profile.view != profileViewManage || m.profile.revealedCode != "" {
-		t.Fatalf("after desktop rotate confirm: view=%v revealed=%q", m.profile.view, m.profile.revealedCode)
-	}
-
-	// 4. Switch code -> Esc returns to Manage (not Guest); entering SSH code switches profile.
-	m.profileActivate("profile:enter-start")
-	if m.profile.view != profileViewEnterCode {
-		t.Fatalf("view = %v, want EnterCode", m.profile.view)
-	}
-	sendKey(m, tea.Key{Code: tea.KeyEscape})
-	if m.profile.view != profileViewManage {
-		t.Fatalf("Esc from Switch code went to %v, want Manage", m.profile.view)
-	}
-	m.profileActivate("profile:enter-start")
-	_, _ = m.Update(tea.PasteMsg{Content: otherRes.SaveCode})
-	sendKey(m, tea.Key{Code: tea.KeyEnter})
-	if m.Modal != "" || m.profileBanner != "Welcome back, SSH_ACE" {
-		t.Fatalf("Switch code restore: modal=%q banner=%q", m.Modal, m.profileBanner)
-	}
-
-	// 5. Silent ProfileSyncedMsg merges cloud progress without disrupting local play.
-	cloudData := progress.NewData()
-	cloudData.Earn(progress.GrandRivieraHotel, "amy", 2)
-	cloudData.Earn(progress.GrandRivieraHotel, "amy", progress.FinalArtworkImage)
-	cloudData.RecordBest(progress.GrandRivieraHotel, "amy", 9250)
-	_, _ = m.Update(ProfileSyncedMsg{Snapshot: profile.Snapshot{
-		Attached: true,
-		Nickname: "SSH_ACE",
-		Data:     cloudData,
-	}})
-	if best, ok := m.Save.Best(progress.GrandRivieraHotel, "amy"); !ok || best != 9250 {
-		t.Fatalf("ProfileSyncedMsg did not merge cloud best: (%d, %v)", best, ok)
-	}
-	chProg := m.Save.Character(progress.GrandRivieraHotel, "amy")
-	if !chProg.Completed || len(chProg.EarnedImages) < 2 {
-		t.Fatalf("ProfileSyncedMsg did not merge earned gallery images: %+v", chProg)
 	}
 }
 
@@ -986,89 +859,80 @@ func TestProfileCopyToClipboardMouseKeyboardAndTransports(t *testing.T) {
 	}
 	isRemoteSSHSession = func() bool { return false }
 
-	// 1. Hosted SSH session: mouse click on Copy to clipboard emits OSC 52 only (never server OS clipboard).
+	// 1. Hosted SSH session: mouse click on Copy SSH emits OSC 52 only (never server OS clipboard).
 	st := newMemProfileStore()
 	mSSH := profileUIModel(t, st.NewSession("10.0.0.1"), "collection")
 	mSSH.Config.Hosted = true
 	mSSH.resize(100, 35)
 	sendKey(mSSH, tea.Key{Code: 'p', Text: "p"})
-	sendKey(mSSH, tea.Key{Code: tea.KeyEnter}) // Create Save Code
-	sendKey(mSSH, tea.Key{Code: tea.KeyEnter}) // Create (no nickname)
-	if mSSH.profile.view != profileViewCodeReveal {
-		t.Fatalf("expected profileViewCodeReveal, got %v", mSSH.profile.view)
+	typeText(mSSH, "SSHUSER")
+	sendKey(mSSH, tea.Key{Code: tea.KeyEnter})
+	if mSSH.profile.view != profileViewReady {
+		t.Fatalf("expected profileViewReady, got %v (err=%q)", mSSH.profile.view, mSSH.profile.errMsg)
 	}
-	sshCode := mSSH.profile.revealedCode
+	sshID := mSSH.profile.revealedCode
+	wantSSH := "ssh " + sshID + "@play.0xnorin.app"
 	c1 := mSSH.render()
-	copyHit, ok := findHitByID(c1, "profile:copy-code")
+	copyHit, ok := findHitByID(c1, "profile:copy-ssh")
 	if !ok {
-		t.Fatalf("missing profile:copy-code hit on 100x35 reveal frame:\n%s", ansi.Strip(c1.String()))
+		t.Fatalf("missing profile:copy-ssh hit on 100x35 Ready frame:\n%s", ansi.Strip(c1.String()))
 	}
-	if !mSSH.hoverableHit("profile:copy-code") {
-		t.Fatal("profile:copy-code should be hoverable")
+	if !mSSH.hoverableHit("profile:copy-ssh") {
+		t.Fatal("profile:copy-ssh should be hoverable")
 	}
 	_, cmd := mSSH.Update(tea.MouseClickMsg{X: copyHit.X + 1, Y: copyHit.Y, Button: tea.MouseLeft})
-	if got := collectOSC52Clipboard(cmd); len(got) != 1 || got[0] != sshCode {
-		t.Fatalf("SSH mouse copy OSC 52 = %q, want [%q]", got, sshCode)
+	if got := collectOSC52Clipboard(cmd); len(got) != 1 || got[0] != wantSSH {
+		t.Fatalf("SSH mouse copy OSC 52 = %q, want [%q]", got, wantSSH)
 	}
 	if len(nativeCopies) != 0 {
 		t.Fatalf("SSH session must never call native OS clipboard, got %q", nativeCopies)
 	}
-	// Re-render with confirmation visible and click "I've saved it" on the updated layout.
+
 	c2 := mSSH.render()
-	if !strings.Contains(ansi.Strip(c2.String()), "Copied Save Code to clipboard.") {
-		t.Fatalf("missing copy confirmation in rendered frame:\n%s", ansi.Strip(c2.String()))
+	if !strings.Contains(ansi.Strip(c2.String()), "Copied SSH login to clipboard.") {
+		t.Fatalf("missing copy confirmation:\n%s", ansi.Strip(c2.String()))
 	}
-	savedHit, ok := findHitByID(c2, "profile:code-saved")
+	doneHit, ok := findHitByID(c2, "profile:ready-done")
 	if !ok {
-		t.Fatalf("missing profile:code-saved hit after copy confirmation:\n%s", ansi.Strip(c2.String()))
+		t.Fatalf("missing profile:ready-done hit:\n%s", ansi.Strip(c2.String()))
 	}
-	_, _ = mSSH.Update(tea.MouseClickMsg{X: savedHit.X + 1, Y: savedHit.Y, Button: tea.MouseLeft})
-	if mSSH.profile.view != profileViewSummary || mSSH.profile.revealedCode != "" {
-		t.Fatalf("click I've saved it failed: view=%v revealed=%q", mSSH.profile.view, mSSH.profile.revealedCode)
-	}
-
-	// Calling copy-code outside a reveal view must be a no-op.
-	mSSH.profileActivate("profile:copy-code")
-	if mSSH.pendingClipboard != "" {
-		t.Fatalf("copy-code outside reveal staged clipboard write: %q", mSSH.pendingClipboard)
+	_, _ = mSSH.Update(tea.MouseClickMsg{X: doneHit.X + 1, Y: doneHit.Y, Button: tea.MouseLeft})
+	if mSSH.Modal != "" || mSSH.profile.revealedCode != "" {
+		t.Fatalf("click Done failed: modal=%q revealed=%q", mSSH.Modal, mSSH.profile.revealedCode)
 	}
 
-	// 2. Local desktop session: View Save Code & immediate Rotate write BOTH OSC 52 and native OS clipboard.
+	// 2. Local desktop session: Copy SSH & Copy ID write BOTH OSC 52 and native OS clipboard.
 	sess := st.NewSession("127.0.0.1").(*memProfileSession)
-	sess.canRevealLocalCode = true
-	sess.immediateRotate = true
 	created, err := sess.Create(context.Background(), "LOCAL1")
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	sess.localCode = created.SaveCode
 
 	mDesk := profileUIModel(t, sess, "select")
 	mDesk.Config.Hosted = false
 	mDesk.Config.ASCII = true
 	mDesk.resize(100, 35)
 	sendKey(mDesk, tea.Key{Code: 'p', Text: "p"})
-	mDesk.profileActivate("profile:manage-start")
-	mDesk.profileActivate("profile:view-local-code")
 	dc := mDesk.render()
-	dCopyHit, ok := findHitByID(dc, "profile:copy-code")
+	dCopyHit, ok := findHitByID(dc, "profile:copy-ssh")
 	if !ok {
-		t.Fatalf("desktop View Save Code missing profile:copy-code hit:\n%s", ansi.Strip(dc.String()))
+		t.Fatalf("desktop Summary missing profile:copy-ssh hit:\n%s", ansi.Strip(dc.String()))
 	}
+	wantDeskSSH := "ssh " + created.SaveCode + "@play.0xnorin.app"
 	_, dCmd := mDesk.Update(tea.MouseClickMsg{X: dCopyHit.X + 1, Y: dCopyHit.Y, Button: tea.MouseLeft})
-	if got := collectOSC52Clipboard(dCmd); len(got) != 1 || got[0] != created.SaveCode {
-		t.Fatalf("desktop View Save Code OSC 52 = %q, want [%q]", got, created.SaveCode)
+	if got := collectOSC52Clipboard(dCmd); len(got) != 1 || got[0] != wantDeskSSH {
+		t.Fatalf("desktop Copy SSH OSC 52 = %q, want [%q]", got, wantDeskSSH)
 	}
-	if len(nativeCopies) != 1 || nativeCopies[0] != created.SaveCode {
-		t.Fatalf("desktop View Save Code native clipboard = %q, want [%q]", nativeCopies, created.SaveCode)
+	if len(nativeCopies) != 1 || nativeCopies[0] != wantDeskSSH {
+		t.Fatalf("desktop Copy SSH native clipboard = %q, want [%q]", nativeCopies, wantDeskSSH)
 	}
 
 	// Desktop binary run over external SSH (SSH_TTY/SSH_CONNECTION set) uses OSC 52 only.
 	nativeCopies = nil
 	isRemoteSSHSession = func() bool { return true }
 	_, remoteCmd := mDesk.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Text: "c"}))
-	if got := collectOSC52Clipboard(remoteCmd); len(got) != 1 || got[0] != created.SaveCode {
-		t.Fatalf("desktop-over-SSH OSC 52 = %q, want [%q]", got, created.SaveCode)
+	if got := collectOSC52Clipboard(remoteCmd); len(got) != 1 || got[0] != wantDeskSSH {
+		t.Fatalf("desktop-over-SSH OSC 52 = %q, want [%q]", got, wantDeskSSH)
 	}
 	if len(nativeCopies) != 0 {
 		t.Fatalf("desktop-over-SSH must not call local OS clipboard, got %q", nativeCopies)

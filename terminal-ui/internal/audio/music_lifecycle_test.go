@@ -2,6 +2,7 @@ package audio
 
 import (
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,20 +13,54 @@ import (
 // fakePlayer records the lifecycle calls the engine makes on the looping
 // theme player so tests can assert idempotency without real audio hardware.
 type fakePlayer struct {
+	mu                sync.Mutex
 	playing           bool
 	playCalls         int
 	pauseAndStopCalls int
 	volume            float64
+	bufferSize        int
 }
 
-func (f *fakePlayer) Play()                { f.playCalls++; f.playing = true }
-func (f *fakePlayer) PauseAndStopReading() { f.pauseAndStopCalls++; f.playing = false }
-func (f *fakePlayer) IsPlaying() bool      { return f.playing }
-func (f *fakePlayer) SetVolume(v float64)  { f.volume = v }
+func (f *fakePlayer) Play() {
+	f.mu.Lock()
+	f.playCalls++
+	f.playing = true
+	f.mu.Unlock()
+}
+func (f *fakePlayer) PauseAndStopReading() {
+	f.mu.Lock()
+	f.pauseAndStopCalls++
+	f.playing = false
+	f.mu.Unlock()
+}
+func (f *fakePlayer) IsPlaying() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.playing
+}
+func (f *fakePlayer) SetVolume(v float64) {
+	f.mu.Lock()
+	f.volume = v
+	f.mu.Unlock()
+}
+func (f *fakePlayer) SetBufferSize(n int) {
+	f.mu.Lock()
+	f.bufferSize = n
+	f.mu.Unlock()
+}
 
 // testEngine returns an engine with the real sound files and a fake device.
 func testEngine(device func(io.Reader) player) *Engine {
-	e := &Engine{enabled: true, files: map[string][]byte{}, players: map[string][]player{}, newPlayer: device}
+	e := &Engine{
+		enabled:    true,
+		files:      map[string][]byte{},
+		ambienceFS: sound.Ambience,
+		pcm:        map[string][]byte{},
+		decoding:   map[string]bool{},
+		players:    map[string][]player{},
+		ambFading:  map[player]struct{}{},
+		newPlayer:  device,
+	}
 	for _, name := range append([]string{sfx.Music}, sfx.Names...) {
 		e.files[name], _ = sound.Files.ReadFile(name + ".ogg")
 	}

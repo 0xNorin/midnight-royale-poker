@@ -143,11 +143,17 @@ func TestOpeningSizesGoldBorderAndNonOverlap(t *testing.T) {
 			}
 		}
 		if m.H == 40 {
-			for row := 2; row <= 5; row++ {
-				s := strings.TrimSpace(ansi.Strip(c.lines()[row]))
-				if ansi.StringWidth(s) != 23 {
-					t.Fatalf("badge row %d width=%d", row, ansi.StringWidth(s))
+			const badgeW = 23
+			bx := (m.W - badgeW) / 2
+			baseY := m.pickerStartY()
+			for row := baseY; row <= baseY+3; row++ {
+				seg := ansi.Cut(c.lines()[row], bx, bx+badgeW)
+				if w := ansi.StringWidth(ansi.Strip(seg)); w != badgeW {
+					t.Fatalf("badge row %d width=%d", row, w)
 				}
+			}
+			if !strings.Contains(ansi.Strip(c.lines()[baseY+1]), "GRAND RIVIERA") || !strings.Contains(ansi.Strip(c.lines()[baseY+2]), "HOTEL COLLECTION") {
+				t.Fatal("badge missing hotel collection title lines")
 			}
 		}
 		h := guiHit(t, m, "title")
