@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"midnight-royale/internal/cell"
 	"midnight-royale/internal/directterm"
@@ -97,6 +98,20 @@ const (
 	viewGame
 )
 
+const (
+	openBrowserButtonLabel = "Ctrl+Click Open Browser"
+	copyLinkButtonLabel    = "L: Copy link"
+	startAudioButtonLabel  = "Start Midnight Royale (with audio)"
+	skipAudioButtonLabel   = "Skip audio — play muted"
+	skipAudioASCIILabel    = "Skip audio - play muted"
+	backToMenuButtonLabel  = "Back to menu"
+)
+
+type menuHit struct {
+	id         string
+	x, y, w, h int
+}
+
 // MenuModel wraps the shared *ui.Model behind a thin SSH game menu so players
 // can jump straight into Midnight Royale (with sound off by default), opt into
 // local audio pairing, view controls, or quit cleanly.
@@ -108,6 +123,7 @@ type MenuModel struct {
 	view          menuView
 	focus         int
 	audioFocus    int
+	hoverID       string
 	copyNotice    string
 	w, h          int
 	maxW, maxH    int
@@ -228,9 +244,13 @@ func (m *MenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case viewAbout:
 			if k == "esc" || k == "enter" || k == "space" || k == "b" || k == "q" {
 				m.view = viewLobby
+				m.hoverID = ""
 			}
 			return m, nil
 		}
+	case tea.MouseMotionMsg:
+		m.hoverID = m.hitAt(v.Mouse().X, v.Mouse().Y)
+		return m, nil
 	case tea.MouseClickMsg:
 		if v.Mouse().Button == tea.MouseLeft {
 			return m.updateMenuClick(v.Mouse().X, v.Mouse().Y)
@@ -241,6 +261,7 @@ func (m *MenuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *MenuModel) startGame(soundOn bool) (tea.Model, tea.Cmd) {
 	m.view = viewGame
+	m.hoverID = ""
 	m.game.SoundEffects = soundOn && m.audio != nil
 	if m.audio != nil {
 		m.audio.SetEnabled(m.game.SoundEffects)
@@ -250,6 +271,13 @@ func (m *MenuModel) startGame(soundOn bool) (tea.Model, tea.Cmd) {
 	_, resizeCmd := m.game.Update(tea.WindowSizeMsg{Width: m.w, Height: m.h})
 	initCmd := m.game.Init()
 	return m, tea.Batch(resizeCmd, initCmd)
+}
+
+func (m *MenuModel) openAudioView() {
+	m.view = viewAudio
+	m.audioFocus = m.defaultAudioFocus()
+	m.copyNotice = ""
+	m.hoverID = ""
 }
 
 func (m *MenuModel) updateLobbyKey(k string) (tea.Model, tea.Cmd) {
@@ -262,11 +290,10 @@ func (m *MenuModel) updateLobbyKey(k string) (tea.Model, tea.Cmd) {
 	case "1":
 		return m.startGame(m.audio != nil && m.audio.Connected())
 	case "2":
-		m.view = viewAudio
-		m.audioFocus = 0
-		m.copyNotice = ""
+		m.openAudioView()
 	case "3":
 		m.view = viewAbout
+		m.hoverID = ""
 	case "4", "q", "esc":
 		return m, tea.Quit
 	case "enter", "space":
@@ -274,11 +301,10 @@ func (m *MenuModel) updateLobbyKey(k string) (tea.Model, tea.Cmd) {
 		case 0:
 			return m.startGame(m.audio != nil && m.audio.Connected())
 		case 1:
-			m.view = viewAudio
-			m.audioFocus = 0
-			m.copyNotice = ""
+			m.openAudioView()
 		case 2:
 			m.view = viewAbout
+			m.hoverID = ""
 		case 3:
 			return m, tea.Quit
 		}
@@ -294,59 +320,93 @@ func (m *MenuModel) audioBrowserLink() string {
 	return strings.TrimRight(info.PageURL, "/") + "/#pair=" + info.PairCode
 }
 
-func (m *MenuModel) copyBrowserLink() tea.Cmd {
+func (m *MenuModel) copyBrowserLink(hintCtrlClick bool) tea.Cmd {
 	link := m.audioBrowserLink()
 	if link == "" {
 		return nil
 	}
-	m.copyNotice = "Copied browser link — paste in Chrome/Firefox."
+	if hintCtrlClick {
+		m.copyNotice = "Copied browser link — Ctrl+Click to open, or paste in browser."
+		if m.ascii {
+			m.copyNotice = "Copied browser link - Ctrl+Click to open, or paste in browser."
+		}
+	} else {
+		m.copyNotice = "Copied browser link — paste in Chrome/Firefox."
+		if m.ascii {
+			m.copyNotice = "Copied browser link - paste in Chrome/Firefox."
+		}
+	}
 	return tea.SetClipboard(link)
 }
 
-func (m *MenuModel) updateAudioKey(k string) (tea.Model, tea.Cmd) {
-	// Focus order:
-	//   0: Start Midnight Royale (with audio)
-	//   1: Skip audio — play muted
-	//   2: Back to menu
-	//   3: Copy browser link (when audio enabled)
-	count := 3
+func (m *MenuModel) audioFocusIDs() []string {
 	if m.audio != nil {
-		count = 4
+		return []string{"audio:open", "audio:copy", "audio:start", "audio:muted", "audio:back"}
+	}
+	return []string{"audio:start", "audio:muted", "audio:back"}
+}
+
+func (m *MenuModel) defaultAudioFocus() int {
+	ids := m.audioFocusIDs()
+	for i, id := range ids {
+		if id == "audio:start" {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *MenuModel) focusedAudioID() string {
+	ids := m.audioFocusIDs()
+	if m.audioFocus < 0 || m.audioFocus >= len(ids) {
+		return ids[m.defaultAudioFocus()]
+	}
+	return ids[m.audioFocus]
+}
+
+func (m *MenuModel) activateAudioID(id string) (tea.Model, tea.Cmd) {
+	switch id {
+	case "audio:open":
+		return m, m.copyBrowserLink(true)
+	case "audio:copy":
+		return m, m.copyBrowserLink(false)
+	case "audio:start":
+		return m.startGame(m.audio != nil)
+	case "audio:muted":
+		return m.startGame(false)
+	case "audio:back":
+		m.view = viewLobby
+		m.copyNotice = ""
+		m.hoverID = ""
+	}
+	return m, nil
+}
+
+func (m *MenuModel) updateAudioKey(k string) (tea.Model, tea.Cmd) {
+	ids := m.audioFocusIDs()
+	count := len(ids)
+	if m.audioFocus < 0 || m.audioFocus >= count {
+		m.audioFocus = m.defaultAudioFocus()
 	}
 	switch k {
 	case "esc", "b":
 		m.view = viewLobby
 		m.copyNotice = ""
+		m.hoverID = ""
 	case "q":
 		return m, tea.Quit
 	case "l", "L":
 		if m.audio != nil {
-			return m, m.copyBrowserLink()
+			return m, m.copyBrowserLink(false)
 		}
-	case "up", "k", "shift+tab":
+	case "up", "k", "shift+tab", "left":
 		m.audioFocus = (m.audioFocus + count - 1) % count
-	case "down", "j", "tab":
+	case "down", "j", "tab", "right":
 		m.audioFocus = (m.audioFocus + 1) % count
 	case "enter", "space":
-		switch m.audioFocus {
-		case 0:
-			return m.startGame(m.audio != nil)
-		case 1:
-			return m.startGame(false)
-		case 2:
-			m.view = viewLobby
-			m.copyNotice = ""
-		case 3:
-			return m, m.copyBrowserLink()
-		}
+		return m.activateAudioID(ids[m.audioFocus])
 	}
 	return m, nil
-}
-
-const copyLinkLabel = " [ Copy link (L) ] "
-
-func copyButtonX(bx, boxW int) int {
-	return bx + max(4, boxW-len(copyLinkLabel)-4)
 }
 
 func clipText(s string, maxCols int) string {
@@ -366,40 +426,181 @@ func clipText(s string, maxCols int) string {
 func menuBoxGeometry(w, h int) (bx, by, boxW, boxH int) {
 	w, h = max(20, w), max(10, h)
 	boxW = min(84, max(20, w-4))
-	boxH = min(22, max(10, h-2))
+	boxH = min(24, max(10, h-2))
 	bx = (w - boxW) / 2
 	by = (h - boxH) / 2
 	return bx, by, boxW, boxH
 }
 
+func (m *MenuModel) lobbyAudioLabel() string {
+	if m.audio == nil {
+		return "2. Optional local audio (Off)"
+	}
+	if m.audio.Connected() {
+		return "2. Optional local audio (Connected)"
+	}
+	return "2. Optional local audio (Browser)"
+}
+
+func (m *MenuModel) skipAudioLabel() string {
+	if m.ascii {
+		return skipAudioASCIILabel
+	}
+	return skipAudioButtonLabel
+}
+
+func (m *MenuModel) computeMenuHits() []menuHit {
+	w, h := max(20, m.w), max(10, m.h)
+	bx, by, boxW, boxH := menuBoxGeometry(w, h)
+	heroRows := 1
+	if !m.ascii && boxH >= 23 {
+		heroRows = 2
+	}
+	heroW := min(48, max(20, boxW-12))
+
+	switch m.view {
+	case viewLobby:
+		if heroRows == 2 {
+			playW := ui.ArcadeKeycapWidth("1. Play Midnight Royale", 2, heroW)
+			audioW := ui.ArcadeKeycapWidth(m.lobbyAudioLabel(), 2, heroW)
+			btnW := min(boxW-6, max(playW, audioW))
+			btnX := bx + (boxW-btnW)/2
+
+			secMinW := min(28, max(16, boxW-16))
+			aboutW := ui.ArcadeKeycapWidth("3. About & controls", 1, secMinW)
+			quitW := ui.ArcadeKeycapWidth("4. Quit", 1, secMinW)
+			secW := min(boxW-6, max(aboutW, quitW))
+			secX := bx + (boxW-secW)/2
+
+			return []menuHit{
+				{id: "lobby:0", x: btnX, y: by + 7, w: btnW, h: 2},
+				{id: "lobby:1", x: btnX, y: by + 10, w: btnW, h: 2},
+				{id: "lobby:2", x: secX, y: by + 14, w: secW, h: 1},
+				{id: "lobby:3", x: secX, y: by + 16, w: secW, h: 1},
+			}
+		}
+		btnW := min(boxW-6, heroW)
+		btnX := bx + (boxW-btnW)/2
+		return []menuHit{
+			{id: "lobby:0", x: btnX, y: by + 7, w: btnW, h: 1},
+			{id: "lobby:1", x: btnX, y: by + 9, w: btnW, h: 1},
+			{id: "lobby:2", x: btnX, y: by + 11, w: btnW, h: 1},
+			{id: "lobby:3", x: btnX, y: by + 13, w: btnW, h: 1},
+		}
+
+	case viewAudio:
+		skipLbl := m.skipAudioLabel()
+		skipW := ui.ArcadeKeycapWidth(skipLbl, 1, cell.PlainWidth(skipLbl)+4)
+		backW := ui.ArcadeKeycapWidth(backToMenuButtonLabel, 1, cell.PlainWidth(backToMenuButtonLabel)+4)
+		const secGap = 3
+		secTotal := skipW + secGap + backW
+		secX := bx + max(2, (boxW-secTotal)/2)
+
+		if m.audio != nil {
+			openW := ui.ArcadeKeycapWidth(openBrowserButtonLabel, heroRows, heroW)
+			startW := ui.ArcadeKeycapWidth(startAudioButtonLabel, heroRows, heroW)
+			btnW := min(boxW-6, max(openW, startW))
+			btnX := bx + (boxW-btnW)/2
+			copyW := cell.PlainWidth(copyLinkButtonLabel) + 2
+			copyX := bx + (boxW-copyW)/2
+
+			if heroRows == 2 {
+				return []menuHit{
+					{id: "audio:open", x: btnX, y: by + 9, w: btnW, h: 2},
+					{id: "audio:copy", x: copyX, y: by + 12, w: copyW, h: 1},
+					{id: "audio:start", x: btnX, y: by + 15, w: btnW, h: 2},
+					{id: "audio:muted", x: secX, y: by + 19, w: skipW, h: 1},
+					{id: "audio:back", x: secX + skipW + secGap, y: by + 19, w: backW, h: 1},
+				}
+			}
+			return []menuHit{
+				{id: "audio:open", x: btnX, y: by + 8, w: btnW, h: 1},
+				{id: "audio:copy", x: copyX, y: by + 10, w: copyW, h: 1},
+				{id: "audio:start", x: btnX, y: by + 13, w: btnW, h: 1},
+				{id: "audio:muted", x: secX, y: by + 15, w: skipW, h: 1},
+				{id: "audio:back", x: secX + skipW + secGap, y: by + 15, w: backW, h: 1},
+			}
+		}
+		startW := min(boxW-6, ui.ArcadeKeycapWidth("Start Midnight Royale", heroRows, heroW))
+		startX := bx + (boxW-startW)/2
+		startY := by + 12
+		secY := by + 16
+		if heroRows == 1 {
+			startY = by + 11
+			secY = by + 14
+		}
+		return []menuHit{
+			{id: "audio:start", x: startX, y: startY, w: startW, h: heroRows},
+			{id: "audio:muted", x: secX, y: secY, w: skipW, h: 1},
+			{id: "audio:back", x: secX + skipW + secGap, y: secY, w: backW, h: 1},
+		}
+
+	case viewAbout:
+		backW := cell.PlainWidth(backToMenuButtonLabel) + 2
+		backX := bx + (boxW-backW)/2
+		return []menuHit{
+			{id: "about:back", x: backX, y: by + boxH - 4, w: backW, h: 1},
+		}
+	}
+	return nil
+}
+
+func (m *MenuModel) hitAt(x, y int) string {
+	for _, ht := range m.computeMenuHits() {
+		if x >= ht.x && x < ht.x+ht.w && y >= ht.y && y < ht.y+ht.h {
+			return ht.id
+		}
+	}
+	return ""
+}
+
+func (m *MenuModel) findHit(hits []menuHit, id string) (menuHit, bool) {
+	for _, ht := range hits {
+		if ht.id == id {
+			return ht, true
+		}
+	}
+	return menuHit{}, false
+}
+
 func (m *MenuModel) updateMenuClick(x, y int) (tea.Model, tea.Cmd) {
-	bx, by, boxW, _ := menuBoxGeometry(m.w, m.h)
-	if x < bx || x >= bx+boxW {
+	bx, by, boxW, boxH := menuBoxGeometry(m.w, m.h)
+	if x < bx || x >= bx+boxW || y < by || y >= by+boxH {
 		return m, nil
 	}
-	if m.view == viewLobby {
-		for i := range 4 {
-			if y == by+7+i*2 {
-				m.focus = i
-				return m.updateLobbyKey("enter")
-			}
-		}
-	} else if m.view == viewAudio {
-		if m.audio != nil {
-			btnX := copyButtonX(bx, boxW)
-			if y == by+8 && x >= btnX && x < btnX+len(copyLinkLabel) {
-				m.audioFocus = 3
-				return m, m.copyBrowserLink()
-			}
-		}
-		for i := range 3 {
-			if y == by+14+i*2 {
-				m.audioFocus = i
-				return m.updateAudioKey("enter")
-			}
-		}
-	} else if m.view == viewAbout {
+	if m.view == viewAbout {
 		m.view = viewLobby
+		m.hoverID = ""
+		return m, nil
+	}
+	id := m.hitAt(x, y)
+	if id == "" {
+		return m, nil
+	}
+	switch m.view {
+	case viewLobby:
+		switch id {
+		case "lobby:0":
+			m.focus = 0
+			return m.updateLobbyKey("enter")
+		case "lobby:1":
+			m.focus = 1
+			return m.updateLobbyKey("enter")
+		case "lobby:2":
+			m.focus = 2
+			return m.updateLobbyKey("enter")
+		case "lobby:3":
+			m.focus = 3
+			return m.updateLobbyKey("enter")
+		}
+	case viewAudio:
+		for i, fid := range m.audioFocusIDs() {
+			if fid == id {
+				m.audioFocus = i
+				break
+			}
+		}
+		return m.activateAudioID(id)
 	}
 	return m, nil
 }
@@ -418,9 +619,23 @@ func (m *MenuModel) View() tea.View {
 
 // RenderDirect implements directterm.DirectModel so Wish SSH sessions render
 // directly from []cell.Cell without Canvas.String() or uv.NewStyledString().
+// viewAudio (when browser audio is active) uses FallbackANSI so OSC 8
+// Ctrl+Click hyperlinks are preserved cleanly over Wish SSH.
 func (m *MenuModel) RenderDirect() (directterm.DirectFrame, func()) {
 	if m.view == viewGame {
 		return m.game.RenderDirect()
+	}
+	if m.view == viewAudio && m.audio != nil {
+		w, h := max(20, m.w), max(10, m.h)
+		return directterm.DirectFrame{
+			W:            w,
+			H:            h,
+			Title:        "Midnight Royale — SSH",
+			AltScreen:    true,
+			MouseMotion:  true,
+			ReportFocus:  true,
+			FallbackANSI: m.renderMenu(),
+		}, nil
 	}
 	grid, w, h := m.renderMenuCells()
 	return directterm.DirectFrame{
@@ -434,6 +649,22 @@ func (m *MenuModel) RenderDirect() (directterm.DirectFrame, func()) {
 	}, nil
 }
 
+func (m *MenuModel) applyMenuHyperlinks(out string) string {
+	if m.view != viewAudio || m.audio == nil {
+		return out
+	}
+	link := m.audioBrowserLink()
+	if link == "" {
+		return out
+	}
+	openLinked := ansi.SetHyperlink(link) + openBrowserButtonLabel + ansi.ResetHyperlink()
+	urlLinked := ansi.SetHyperlink(link) + link + ansi.ResetHyperlink()
+	return strings.NewReplacer(
+		openBrowserButtonLabel, openLinked,
+		link, urlLinked,
+	).Replace(out)
+}
+
 func (m *MenuModel) renderMenu() string {
 	grid, w, h := m.renderMenuCells()
 	var out []byte
@@ -443,7 +674,7 @@ func (m *MenuModel) renderMenu() string {
 		}
 		out = cell.AppendANSI(out, grid[y*w:(y+1)*w])
 	}
-	return string(out)
+	return m.applyMenuHyperlinks(string(out))
 }
 
 func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
@@ -478,47 +709,41 @@ func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
 		}
 		putStyled(x, y, s, fg, b, attr)
 	}
-	fillRect := func(x, y, rw, rh int, b cell.Color) {
-		for yy := max(0, y); yy < min(h, y+rh); yy++ {
-			for xx := max(0, x); xx < min(w, x+rw); xx++ {
-				grid[yy*w+xx] = cell.Cell{Rune: ' ', BG: b}
-			}
-		}
+	centerInBox := func(bx, boxW, y int, s string, fg, b cell.Color, bold bool) {
+		clipped := clipText(s, boxW-4)
+		x := bx + max(2, (boxW-cell.PlainWidth(clipped))/2)
+		putText(x, y, clipped, fg, b, bold)
 	}
+
+	// Shared Deluxe Paint / Amiga midnight Bayer diagonal wallpaper behind the modal.
+	ui.DrawBayerWallpaper(grid, w, h, 0, h-1, m.ascii)
 
 	bx, by, boxW, boxH := menuBoxGeometry(w, h)
+	// Shared riveted mahogany & antique-brass modal frame with obsidian drop shadow.
+	ui.DrawAmigaBox(grid, w, h, bx, by, boxW, boxH, m.ascii)
 
-	fillRect(bx, by, boxW, boxH, panel)
-	tl, tr, bl, br, hz, vt := "╭", "╮", "╰", "╯", "─", "│"
+	sep := "·"
+	star := "✦"
 	if m.ascii {
-		tl, tr, bl, br, hz, vt = "+", "+", "+", "+", "-", "|"
-	}
-	putText(bx, by, tl+strings.Repeat(hz, max(0, boxW-2))+tr, accent, panel, false)
-	putText(bx, by+boxH-1, bl+strings.Repeat(hz, max(0, boxW-2))+br, accent, panel, false)
-	for yy := by + 1; yy < by+boxH-1; yy++ {
-		putText(bx, yy, vt, accent, panel, false)
-		putText(bx+boxW-1, yy, vt, accent, panel, false)
+		sep = "-"
+		star = "*"
 	}
 
 	title := fmt.Sprintf("MIDNIGHT ROYALE %s  (SSH)", ui.Version)
-	putText(bx+max(2, (boxW-len(title))/2), by+2, title, accent, panel, true)
+	centerInBox(bx, boxW, by+2, title, accent, panel, true)
+
+	hits := m.computeMenuHits()
 
 	switch m.view {
 	case viewLobby:
 		if m.profile != nil && m.profile.Attached() {
 			snap := m.profile.Snapshot()
 			nick := profile.SanitizeNicknameForRender(snap.Nickname)
-			star := "✦"
-			sep := "·"
-			if m.ascii {
-				star = "*"
-				sep = "-"
-			}
 			greet := star + "  Welcome back  " + star
 			if nick != "" {
 				greet = star + "  Welcome back, " + nick + "  " + star
 			}
-			putText(bx+max(2, (boxW-len([]rune(greet)))/2), by+4, clipText(greet, boxW-4), good, panel, true)
+			centerInBox(bx, boxW, by+4, greet, good, panel, true)
 
 			sum := profile.Summarize(snap.Data, ui.ProfileCatalog())
 			beaten := 0
@@ -528,127 +753,134 @@ func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
 				totalOpp += col.Total
 			}
 			sub := fmt.Sprintf("Profile ready %s %d/%d beaten %s %d/%d gallery", sep, beaten, totalOpp, sep, sum.GalleryEarned, sum.GalleryTotal)
-			putText(bx+max(2, (boxW-len([]rune(sub)))/2), by+5, clipText(sub, boxW-4), muted, panel, false)
+			centerInBox(bx, boxW, by+5, sub, muted, panel, false)
 		} else {
-			sub := "36 opponents · 3 collections · ephemeral session · MIT open source"
-			subShort := "36 opponents · ephemeral session"
+			sub := fmt.Sprintf("36 opponents %s 3 collections %s ephemeral session %s MIT open source", sep, sep, sep)
+			subShort := fmt.Sprintf("36 opponents %s ephemeral session", sep)
 			if m.profile != nil {
 				if m.profile.Available() {
-					sub = "36 opponents · 3 collections · Guest play · Optional saved profile"
-					subShort = "Guest play · Optional saved profile"
+					sub = fmt.Sprintf("36 opponents %s 3 collections %s Guest play %s Optional saved profile", sep, sep, sep)
+					subShort = fmt.Sprintf("Guest play %s Optional saved profile", sep)
 				} else {
-					sub = "36 opponents · 3 collections · Saves unavailable · Guest only"
-					subShort = "Saves unavailable · Guest only"
+					sub = fmt.Sprintf("36 opponents %s 3 collections %s Saves unavailable %s Guest only", sep, sep, sep)
+					subShort = fmt.Sprintf("Saves unavailable %s Guest only", sep)
 				}
 			}
-			if len(sub) > boxW-4 {
+			if cell.PlainWidth(sub) > boxW-4 {
 				sub = subShort
 			}
-			putText(bx+max(2, (boxW-len(sub))/2), by+4, sub, muted, panel, false)
+			centerInBox(bx, boxW, by+4, sub, muted, panel, false)
 			if m.profileNotice != "" {
-				putText(bx+max(2, (boxW-len([]rune(m.profileNotice)))/2), by+5, clipText(m.profileNotice, boxW-4), accent, panel, false)
+				centerInBox(bx, boxW, by+5, m.profileNotice, accent, panel, false)
 			}
 		}
 
-		audioLabel := "2. Optional local audio (Off)"
-		if m.audio != nil {
-			if m.audio.Connected() {
-				audioLabel = "2. Optional local audio (Connected)"
-			} else {
-				audioLabel = "2. Optional local audio (Browser)"
-			}
+		items := []struct {
+			id    string
+			label string
+			style ui.ArcadeKeyStyle
+		}{
+			{"lobby:0", "1. Play Midnight Royale", ui.ArcadeKeyEmerald},
+			{"lobby:1", m.lobbyAudioLabel(), ui.ArcadeKeyGold},
+			{"lobby:2", "3. About & controls", ui.ArcadeKeySlate},
+			{"lobby:3", "4. Quit", ui.ArcadeKeySlate},
 		}
-		items := []string{
-			"1. Play Midnight Royale",
-			audioLabel,
-			"3. About & controls",
-			"4. Quit",
-		}
-		for i, label := range items {
-			fg, b := text, panel
-			prefix := "  "
-			if i == m.focus {
-				fg, b = bg, accent
-				prefix = "> "
+		for i, it := range items {
+			ht, ok := m.findHit(hits, it.id)
+			if !ok {
+				continue
 			}
-			line := " " + prefix + label + " "
-			if len(line) > boxW-6 {
-				line = line[:boxW-6]
-			}
-			putText(bx+4, by+7+i*2, line, fg, b, i == m.focus)
+			active := i == m.focus || m.hoverID == it.id
+			ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, clipText(it.label, max(8, ht.w-4)), it.style, active, ht.h, ht.w, m.ascii)
 		}
+
 		audioNote := "SSH is text-only: play muted, or enable Browser audio in option 2."
 		if m.audio == nil {
 			audioNote = "Audio bridge is off on this server — play directly with sound off."
+			if m.ascii {
+				audioNote = "Audio bridge is off on this server - play directly with sound off."
+			}
 		}
-		if len(audioNote) <= boxW-4 {
-			putText(bx+max(2, (boxW-len(audioNote))/2), by+16, audioNote, muted, panel, false)
+		if boxH >= 23 && cell.PlainWidth(audioNote) <= boxW-4 {
+			centerInBox(bx, boxW, by+19, audioNote, muted, panel, false)
 		}
-		hint := "Up/Down: Choose · Enter: Select · Q: Quit"
-		if len(hint) <= boxW-4 {
-			putText(bx+max(2, (boxW-len(hint))/2), by+boxH-2, hint, muted, panel, false)
+		hint := fmt.Sprintf("Up/Down: Choose %s Enter: Select %s Q: Quit", sep, sep)
+		if cell.PlainWidth(hint) <= boxW-4 {
+			centerInBox(bx, boxW, by+boxH-3, hint, muted, panel, false)
 		}
 
 	case viewAudio:
+		focusedID := m.focusedAudioID()
 		if m.audio == nil {
-			putText(bx+4, by+4, "OPTIONAL LOCAL AUDIO  ·  Disabled on this server", muted, panel, true)
-			putText(bx+4, by+6, "Audio bridge is disabled on this server.", muted, panel, false)
-			putText(bx+4, by+7, "You can play Midnight Royale directly with sound off.", text, panel, false)
+			centerInBox(bx, boxW, by+4, fmt.Sprintf("BROWSER AUDIO  %s  Disabled on this server", sep), muted, panel, true)
+			centerInBox(bx, boxW, by+7, "Audio bridge is disabled on this server.", muted, panel, false)
+			centerInBox(bx, boxW, by+8, "You can play Midnight Royale directly with sound off.", text, panel, false)
+
+			if ht, ok := m.findHit(hits, "audio:start"); ok {
+				active := focusedID == "audio:start" || m.hoverID == "audio:start"
+				ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, "Start Midnight Royale", ui.ArcadeKeyEmerald, active, ht.h, ht.w, m.ascii)
+			}
 		} else {
 			info := m.audio.PairInfo()
-			status := "OPTIONAL LOCAL AUDIO  ·  Waiting (sound stays off until paired)"
+			status := fmt.Sprintf("BROWSER AUDIO  %s  Waiting for browser", sep)
 			statusColor := accent
 			if info.ClientConnected {
-				status = "OPTIONAL LOCAL AUDIO  ·  Connected"
+				status = fmt.Sprintf("BROWSER AUDIO  %s  Connected", sep)
 				statusColor = good
 			}
-			putText(bx+4, by+4, clipText(status, boxW-8), statusColor, panel, true)
-			putText(bx+4, by+6, clipText(fmt.Sprintf("One-time pair code:  %s  (valid for this SSH session)", info.PairCode), boxW-8), accent, panel, true)
+			centerInBox(bx, boxW, by+4, status, statusColor, panel, true)
+			centerInBox(bx, boxW, by+6, "Open Browser audio, then start playing.", text, panel, false)
+			centerInBox(bx, boxW, by+7, fmt.Sprintf("Pair code: %s", info.PairCode), accent, panel, true)
 
-			btnX := copyButtonX(bx, boxW)
-			maxLeft := max(10, btnX-(bx+4)-2)
+			if ht, ok := m.findHit(hits, "audio:open"); ok {
+				active := focusedID == "audio:open" || m.hoverID == "audio:open"
+				ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, openBrowserButtonLabel, ui.ArcadeKeyGold, active, ht.h, ht.w, m.ascii)
+			}
+			if ht, ok := m.findHit(hits, "audio:copy"); ok {
+				active := focusedID == "audio:copy" || m.hoverID == "audio:copy"
+				ui.DrawAmigaButton(grid, w, h, ht.x, ht.y, copyLinkButtonLabel, active, m.ascii)
+			}
 
-			sizeMB := float64(info.TotalPackBytes) / 1_000_000
-			if sizeMB <= 0 {
-				sizeMB = 1.5
+			noticeY := by + 13
+			if boxH < 23 {
+				noticeY = by + 11
 			}
-			putText(bx+4, by+8, clipText(fmt.Sprintf("Browser audio (zero install, ~%.1f MB cached once):", sizeMB), maxLeft), text, panel, true)
-			linkFg, linkBG := accent, panel
-			if m.audioFocus == 3 {
-				linkFg, linkBG = bg, accent
+			if m.copyNotice != "" {
+				centerInBox(bx, boxW, noticeY, m.copyNotice, good, panel, true)
+			} else {
+				browserLink := clipText(m.audioBrowserLink(), boxW-8)
+				lx := bx + max(2, (boxW-cell.PlainWidth(browserLink))/2)
+				putStyled(lx, noticeY, browserLink, muted, panel, cell.Underline)
 			}
-			putText(btnX, by+8, copyLinkLabel, linkFg, linkBG, true)
-			browserLink := m.audioBrowserLink()
-			putStyled(bx+4, by+9, clipText(browserLink, boxW-8), accent, panel, cell.Underline)
-			putText(bx+4, by+11, clipText("Keep the browser tab open while playing. No game state leaves SSH.", boxW-8), muted, panel, false)
-		}
-		choices := []string{
-			"Start Midnight Royale (with audio)",
-			"Skip audio — play muted",
-			"Back to menu",
-		}
-		for i, label := range choices {
-			fg, b := text, panel
-			prefix := "  "
-			if i == m.audioFocus {
-				fg, b = bg, accent
-				prefix = "> "
+
+			if ht, ok := m.findHit(hits, "audio:start"); ok {
+				active := focusedID == "audio:start" || m.hoverID == "audio:start"
+				ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, startAudioButtonLabel, ui.ArcadeKeyEmerald, active, ht.h, ht.w, m.ascii)
 			}
-			putText(bx+4, by+14+i*2, " "+prefix+label+" ", fg, b, i == m.audioFocus)
 		}
-		if m.copyNotice != "" {
-			putText(bx+4, by+19, clipText(m.copyNotice, boxW-8), good, panel, true)
+
+		if ht, ok := m.findHit(hits, "audio:muted"); ok {
+			active := focusedID == "audio:muted" || m.hoverID == "audio:muted"
+			ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, m.skipAudioLabel(), ui.ArcadeKeySlate, active, 1, ht.w, m.ascii)
 		}
-		hint := "Up/Down: Choose · L: Copy link · Enter: Select · Esc: Back"
-		if len(hint) > boxW-4 {
-			hint = "L: Copy link · Enter: Select · Esc: Back"
+		if ht, ok := m.findHit(hits, "audio:back"); ok {
+			active := focusedID == "audio:back" || m.hoverID == "audio:back"
+			ui.DrawArcadeKeycap(grid, w, h, ht.x, ht.y, backToMenuButtonLabel, ui.ArcadeKeySlate, active, 1, ht.w, m.ascii)
 		}
-		if len(hint) <= boxW-4 {
-			putText(bx+max(2, (boxW-len(hint))/2), by+boxH-2, hint, muted, panel, false)
+
+		hint := fmt.Sprintf("Up/Down: Choose %s L: Copy link %s Enter: Select %s Esc: Back", sep, sep, sep)
+		if m.audio == nil {
+			hint = fmt.Sprintf("Up/Down: Choose %s Enter: Select %s Esc: Back", sep, sep)
+		}
+		if cell.PlainWidth(hint) > boxW-4 {
+			hint = fmt.Sprintf("L: Copy link %s Enter: Select %s Esc: Back", sep, sep)
+		}
+		if cell.PlainWidth(hint) <= boxW-4 {
+			centerInBox(bx, boxW, by+boxH-3, hint, muted, panel, false)
 		}
 
 	case viewAbout:
-		putText(bx+4, by+4, "ABOUT & AUDIO OPTIONS", accent, panel, true)
+		centerInBox(bx, boxW, by+4, "ABOUT & AUDIO OPTIONS", accent, panel, true)
 		lines := []string{
 			"Midnight Royale is free and open source (MIT license).",
 			"All 36 opponents, 3 collections, and 180 scenes — in-memory SSH session.",
@@ -658,13 +890,19 @@ func (m *MenuModel) renderMenuCells() ([]cell.Cell, int, int) {
 			"  Caches ~1.5 MB locally once. For offline audio, install desktop build.",
 			"",
 			"Terminal: 100 x 35 min (104 x 40+ TrueColor recommended).",
-			"Controls: Arrows/Tab navigate · Enter confirm · Space cards",
-			"          P pause · F1/? help · Q quit",
+			fmt.Sprintf("Controls: Arrows/Tab navigate %s Enter confirm %s Space cards", sep, sep),
+			fmt.Sprintf("          P pause %s F1/? help %s Q quit", sep, sep),
 		}
 		for i, ln := range lines {
+			if m.ascii {
+				ln = strings.ReplaceAll(ln, "—", "-")
+			}
 			putText(bx+4, by+6+i, clipText(ln, boxW-8), text, panel, false)
 		}
-		putText(bx+4, by+boxH-2, "Press Enter or Esc to return to the menu", accent, panel, true)
+		if ht, ok := m.findHit(hits, "about:back"); ok {
+			ui.DrawAmigaButton(grid, w, h, ht.x, ht.y, backToMenuButtonLabel, true || m.hoverID == "about:back", m.ascii)
+		}
+		centerInBox(bx, boxW, by+boxH-2, "Press Enter or Esc to return to the menu", muted, panel, false)
 	}
 
 	return grid, w, h
@@ -694,8 +932,14 @@ func filterSessionMsg(maxW, maxH int) func(tea.Model, tea.Msg) tea.Msg {
 			}
 			return tea.WindowSizeMsg{Width: w, Height: h}
 		case tea.MouseMotionMsg:
-			if mm, ok := model.(*MenuModel); ok && mm.view == viewGame {
-				return ui.FilterUnchangedHover(mm.game, msg)
+			if mm, ok := model.(*MenuModel); ok {
+				if mm.view == viewGame {
+					return ui.FilterUnchangedHover(mm.game, msg)
+				}
+				if mm.hitAt(v.Mouse().X, v.Mouse().Y) == mm.hoverID {
+					return nil
+				}
+				return msg
 			}
 			return ui.FilterUnchangedHover(model, msg)
 		}

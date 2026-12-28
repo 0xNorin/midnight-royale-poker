@@ -987,7 +987,7 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 		inputDisplay = m.profile.input
 		lines = []profileLine{
 			{text: "Set a nickname to save your gallery & scores online.", color: t.Text, center: true},
-			{text: "Scores appear on the public High Scores.", color: t.Muted, center: true},
+			{text: "Public High Scores: SSH Verified only.", color: t.Muted, center: true},
 		}
 		if ds, ok := m.desktopSync(); ok {
 			if ds.DesktopSyncState().HasSavedCode {
@@ -1074,7 +1074,11 @@ func (m *Model) profileModal(c *Canvas, t Theme) {
 			visText = "Public"
 		}
 		statusLine := fmt.Sprintf("SSH: ssh %s@%s  %s  High scores: %s", dots, m.profileSSHHost(), sep, visText)
-		lines = append(lines, profileLine{}, profileLine{text: statusLine, color: t.Muted, center: true})
+		lines = append(lines,
+			profileLine{},
+			profileLine{text: statusLine, color: t.Muted, center: true},
+			profileLine{text: "Public High Scores: SSH Verified only.", color: t.Muted, center: true},
+		)
 
 	case profileViewNickname:
 		title = star + "  N I C K N A M E  " + star

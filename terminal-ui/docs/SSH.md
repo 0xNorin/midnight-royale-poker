@@ -148,14 +148,16 @@ When `MR_PROFILE_DB` is set to an initialized SQLite database path:
     `--offline` (or `MR_OFFLINE=1`) to block all online features, or
     `--profile-url` (`MR_PROFILE_URL`) to point at a local/staging server.
   - **Public read-only High Scores (`GET /api/highscores`, `GET /api/highscores/{collection}`, `GET /highscores`):**
-    returns only profiles with **High scores: Public** (the default when setting
-    a Nickname) that completed an entire collection (`nickname` or `PLAYER`,
-    total score, rank — never Profile IDs, digests, internal IDs, gallery
-    unlocks, or private runs). Opening **H: Online High Scores** on desktop is a
-    manual read-only fetch that never creates a profile or enables sync (and is
-    disabled under `--offline` / `MR_OFFLINE=1`). `GET /highscores` renders a
-    self-contained retro C64 / 1980s arcade Hall of Fame page backed by the same
-    cached JSON endpoint.
+    **SSH Verified only** — returns only profiles with **High scores: Public**
+    (the default when setting a Nickname) that completed an entire collection
+    over Wish SSH (`runs.source = 'ssh'`; `nickname` or `PLAYER`, total score,
+    rank — never Profile IDs, digests, internal IDs, gallery unlocks, or
+    private/desktop-only runs). Server-side 90-second run pacing guards against
+    rapid automated score updates while preserving idempotent retries. Opening
+    **H: Online High Scores** on desktop is a manual read-only fetch that never
+    creates a profile or enables sync (and is disabled under `--offline` /
+    `MR_OFFLINE=1`). `GET /highscores` renders a self-contained retro C64 /
+    1980s arcade Hall of Fame page backed by the same cached JSON endpoint.
 
 ## Security and session boundaries
 

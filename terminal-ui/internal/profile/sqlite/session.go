@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -47,14 +48,15 @@ type Session struct {
 	remoteIP  string
 	journal   *profile.GuestJournal
 
-	opMu       sync.Mutex
-	closed     bool
-	attached   bool
-	profileID  []byte
-	profileHx  string
-	digest     [32]byte
-	activeCode string // live in-memory lowercase Profile ID for Copy SSH / Show ID; never persisted in DB
-	snapshot   profile.Snapshot
+	opMu              sync.Mutex
+	closed            bool
+	attached          bool
+	profileID         []byte
+	profileHx         string
+	digest            [32]byte
+	activeCode        string // live in-memory lowercase Profile ID for Copy SSH / Show ID; never persisted in DB
+	snapshot          profile.Snapshot
+	lastGuestSSHRunAt time.Time
 
 	pendingRestore *pendingRestore
 	pendingRotate  *pendingRotate
@@ -163,8 +165,10 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 		var lastCol, lastChar sql.NullString
 		var snap profile.Snapshot
 		var collision bool
+		var insertedSources map[string]bool
 
 		txErr := s.store.withWriteLock(ctx, func(wctx context.Context) error {
+			insertedSources = nil
 			tx, err := s.store.db.BeginTx(wctx, nil)
 			if err != nil {
 				return err
@@ -221,12 +225,17 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 				lastChar = sql.NullString{String: img.CharacterID, Valid: true}
 			}
 
-			for _, r := range guestRuns {
+			insertedSources = make(map[string]bool)
+			for _, r := range sortedRunsChronological(guestRuns, now) {
 				if !s.store.catalog.HasMember(r.CollectionID, r.CharacterID) {
 					continue
 				}
-				if err := s.store.insertRunTx(wctx, tx, cand.profileID, r, now); err != nil {
+				inserted, err := s.store.insertRunTx(wctx, tx, cand.profileID, r, now, true, insertedSources)
+				if err != nil {
 					return err
+				}
+				if inserted {
+					insertedSources[r.NormalizedSource()] = true
 				}
 				lastCol = sql.NullString{String: r.CollectionID, Valid: true}
 				lastChar = sql.NullString{String: r.CharacterID, Valid: true}
@@ -257,7 +266,7 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 		if txErr != nil {
 			s.store.reservations.Release(cand.profileHx, s.sessionID)
 			s.store.limiter.RefundCreate(s.remoteIP)
-			if errors.Is(txErr, profile.ErrIntegrityViolation) {
+			if errors.Is(txErr, profile.ErrIntegrityViolation) || errors.Is(txErr, profile.ErrRateLimited) {
 				s.pendingCreate = nil
 				return profile.CreateResult{}, txErr
 			}
@@ -265,6 +274,9 @@ func (s *Session) Create(ctx context.Context, rawNickname string) (profile.Creat
 			return profile.CreateResult{}, fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, txErr)
 		}
 
+		for src := range insertedSources {
+			s.store.limiter.RecordRun(runPacingKey(cand.profileHx, src), now)
+		}
 		committedSnap = snap
 		committedCode = cand.formatted
 		committedID = cand.profileID
@@ -476,8 +488,10 @@ func (s *Session) ConfirmRestore(ctx context.Context, token string) (profile.Sna
 
 	var snap profile.Snapshot
 	var gone bool
+	var insertedSources map[string]bool
 
 	txErr := s.store.withWriteLock(ctx, func(wctx context.Context) error {
+		insertedSources = make(map[string]bool)
 		tx, err := s.store.db.BeginTx(wctx, nil)
 		if err != nil {
 			return err
@@ -516,12 +530,16 @@ func (s *Session) ConfirmRestore(ctx context.Context, token string) (profile.Sna
 			lastChar = sql.NullString{String: img.CharacterID, Valid: true}
 		}
 
-		for _, r := range guestRuns {
+		for _, r := range sortedRunsChronological(guestRuns, now) {
 			if !s.store.catalog.HasMember(r.CollectionID, r.CharacterID) {
 				continue
 			}
-			if err := s.store.insertRunTx(wctx, tx, pr.profileID, r, now); err != nil {
+			inserted, err := s.store.insertRunTx(wctx, tx, pr.profileID, r, now, true, insertedSources)
+			if err != nil {
 				return err
+			}
+			if inserted {
+				insertedSources[r.NormalizedSource()] = true
 			}
 			lastCol = sql.NullString{String: r.CollectionID, Valid: true}
 			lastChar = sql.NullString{String: r.CharacterID, Valid: true}
@@ -551,12 +569,15 @@ func (s *Session) ConfirmRestore(ctx context.Context, token string) (profile.Sna
 		return profile.Snapshot{}, profile.ErrCodeNotRecognized
 	}
 	if txErr != nil {
-		if errors.Is(txErr, profile.ErrIntegrityViolation) {
+		if errors.Is(txErr, profile.ErrIntegrityViolation) || errors.Is(txErr, profile.ErrRateLimited) {
 			return profile.Snapshot{}, txErr
 		}
 		return profile.Snapshot{}, fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, txErr)
 	}
 
+	for src := range insertedSources {
+		s.store.limiter.RecordRun(runPacingKey(pr.profileHx, src), now)
+	}
 	s.attached = true
 	s.profileID = pr.profileID
 	s.profileHx = pr.profileHx
@@ -689,11 +710,27 @@ func (s *Session) RecordRun(ctx context.Context, ev profile.RunEvent) error {
 	if s.closed {
 		return profile.ErrSessionClosed
 	}
+	now := s.store.nowUTC()
 	if !s.attached {
-		return s.journal.AddRun(ev)
+		if ev.NormalizedSource() == profile.SourceSSH && !s.journal.HasRun(ev.RunID) {
+			if minInterval := s.store.limiter.MinRunInterval(); minInterval > 0 && !s.lastGuestSSHRunAt.IsZero() {
+				if elapsed := now.Sub(s.lastGuestSSHRunAt); elapsed < minInterval {
+					s.store.alarm("guest run pacing rejected (source=%s collection=%s character=%s elapsed=%ds min=%ds)",
+						ev.NormalizedSource(), ev.CollectionID, ev.CharacterID, int64(elapsed/time.Second), int64(minInterval/time.Second))
+					return profile.ErrRateLimited
+				}
+			}
+		}
+		if err := s.journal.AddRun(ev); err != nil {
+			return err
+		}
+		if ev.NormalizedSource() == profile.SourceSSH {
+			s.lastGuestSSHRunAt = now
+		}
+		return nil
 	}
 
-	now := s.store.nowUTC()
+	var inserted bool
 	txErr := s.store.withWriteLock(ctx, func(wctx context.Context) error {
 		tx, err := s.store.db.BeginTx(wctx, nil)
 		if err != nil {
@@ -708,9 +745,11 @@ func (s *Session) RecordRun(ctx context.Context, ev profile.RunEvent) error {
 			}
 			return err
 		}
-		if err := s.store.insertRunTx(wctx, tx, s.profileID, ev, now); err != nil {
+		ins, err := s.store.insertRunTx(wctx, tx, s.profileID, ev, now, false, nil)
+		if err != nil {
 			return err
 		}
+		inserted = ins
 		if _, err := tx.ExecContext(wctx,
 			`UPDATE profiles SET last_active_at = ?, last_collection_id = ?, last_character_id = ? WHERE id = ?`,
 			now.Unix(), ev.CollectionID, ev.CharacterID, s.profileID,
@@ -720,12 +759,15 @@ func (s *Session) RecordRun(ctx context.Context, ev profile.RunEvent) error {
 		return tx.Commit()
 	})
 	if txErr != nil {
-		if errors.Is(txErr, profile.ErrIntegrityViolation) || errors.Is(txErr, profile.ErrNotAttached) {
+		if errors.Is(txErr, profile.ErrIntegrityViolation) || errors.Is(txErr, profile.ErrNotAttached) || errors.Is(txErr, profile.ErrRateLimited) {
 			return txErr
 		}
 		return fmt.Errorf("%w: %v", profile.ErrStorageUnavailable, txErr)
 	}
 
+	if inserted {
+		s.store.limiter.RecordRun(runPacingKey(s.profileHx, ev.NormalizedSource()), now)
+	}
 	s.snapshot.Data.Earn(ev.CollectionID, ev.CharacterID, progress.FinalArtworkImage)
 	s.snapshot.Data.RecordBest(ev.CollectionID, ev.CharacterID, score)
 	s.snapshot.LastCollectionID = ev.CollectionID
@@ -1226,26 +1268,55 @@ func (s *Session) Close() error {
 	return nil
 }
 
-func (s *Store) insertRunTx(ctx context.Context, tx *sql.Tx, profileID []byte, ev profile.RunEvent, now time.Time) error {
+func runPacingKey(profileHx, source string) string {
+	return profileHx + ":" + source
+}
+
+func sortedRunsChronological(runs []profile.RunEvent, fallbackNow time.Time) []profile.RunEvent {
+	if len(runs) <= 1 {
+		return runs
+	}
+	out := slices.Clone(runs)
+	slices.SortStableFunc(out, func(a, b profile.RunEvent) int {
+		ta, tb := a.CompletedAt, b.CompletedAt
+		if ta.IsZero() {
+			ta = fallbackNow
+		}
+		if tb.IsZero() {
+			tb = fallbackNow
+		}
+		if ta.Before(tb) {
+			return -1
+		}
+		if ta.After(tb) {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+func (s *Store) insertRunTx(ctx context.Context, tx *sql.Tx, profileID []byte, ev profile.RunEvent, now time.Time, batchMode bool, batchSeenSources map[string]bool) (bool, error) {
 	score, err := ev.ValidateAndScore()
 	if err != nil {
-		return err
+		return false, err
 	}
 	rid, err := decodeRunID(ev.RunID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rosterVer, ok := s.rosterVersions[ev.CollectionID]
 	if !ok {
-		return fmt.Errorf("%w: unknown collection %q", profile.ErrIntegrityViolation, ev.CollectionID)
+		return false, fmt.Errorf("%w: unknown collection %q", profile.ErrIntegrityViolation, ev.CollectionID)
 	}
 	completedAt := ev.CompletedAt
-	if completedAt.IsZero() {
+	if completedAt.IsZero() || completedAt.After(now) {
 		completedAt = now
 	}
 	src := ev.NormalizedSource()
 
 	// Check existing run_id for strict idempotency vs tampering alarm.
+	// Idempotent retries of an already-committed run_id are never rate-limited.
 	var (
 		exProfileID    []byte
 		exCollectionID string
@@ -1274,13 +1345,72 @@ func (s *Store) insertRunTx(ctx context.Context, tx *sql.Tx, profileID []byte, e
 			exSource == src {
 			// Identical duplicate delivery (e.g. retry after lost ack): ensure
 			// images 2..5 exist and succeed idempotently.
-			return ensureVictoryImagesTx(ctx, tx, profileID, ev.CollectionID, ev.CharacterID, completedAt.UTC().Unix())
+			return false, ensureVictoryImagesTx(ctx, tx, profileID, ev.CollectionID, ev.CharacterID, completedAt.UTC().Unix())
 		}
 		s.alarm("run_id conflict rejected (collection=%s character=%s)", ev.CollectionID, ev.CharacterID)
-		return fmt.Errorf("%w: conflicting immutable run_id", profile.ErrIntegrityViolation)
+		return false, fmt.Errorf("%w: conflicting immutable run_id", profile.ErrIntegrityViolation)
 	}
 	if !errors.Is(checkErr, sql.ErrNoRows) {
-		return checkErr
+		return false, checkErr
+	}
+
+	// Enforce minimum pacing between distinct new completed runs per profile+source.
+	if minInterval := s.limiter.MinRunInterval(); minInterval > 0 {
+		minSec := int64(minInterval / time.Second)
+		profileHx := hex.EncodeToString(profileID)
+		paceKey := runPacingKey(profileHx, src)
+
+		// Live single-run calls (and the first new run per source in a batch sync)
+		// check the server wall-clock limiter to prevent rapid submission bursts.
+		if !batchMode || !batchSeenSources[src] {
+			if elapsed, err := s.limiter.AllowRun(paceKey, now); err != nil {
+				s.alarm("run pacing rejected (source=%s collection=%s character=%s elapsed=%ds min=%ds)",
+					src, ev.CollectionID, ev.CharacterID, int64(elapsed/time.Second), minSec)
+				return false, err
+			}
+		}
+
+		// Also verify against committed/in-tx DB history so reconnects, server
+		// restarts, and crammed batch payloads cannot bypass the 90s interval.
+		if batchMode {
+			// Offline batches carry chronological historical timestamps (which may
+			// arrive from another device with older timestamps than already-synced
+			// runs). Reject only when another run for the same source falls within
+			// +/- minSec of completedAt.
+			cUnix := completedAt.UTC().Unix()
+			var conflictUnix int64
+			prevErr := tx.QueryRowContext(ctx,
+				`SELECT completed_at FROM runs WHERE profile_id = ? AND source = ? AND completed_at > ? AND completed_at < ? LIMIT 1`,
+				profileID, src, cUnix-minSec, cUnix+minSec,
+			).Scan(&conflictUnix)
+			if prevErr == nil {
+				diff := cUnix - conflictUnix
+				if diff < 0 {
+					diff = -diff
+				}
+				s.alarm("run pacing rejected by batch history (source=%s collection=%s character=%s gap=%ds min=%ds)",
+					src, ev.CollectionID, ev.CharacterID, diff, minSec)
+				return false, profile.ErrRateLimited
+			} else if !errors.Is(prevErr, sql.ErrNoRows) {
+				return false, prevErr
+			}
+		} else {
+			var prevUnix int64
+			prevErr := tx.QueryRowContext(ctx,
+				`SELECT completed_at FROM runs WHERE profile_id = ? AND source = ? ORDER BY completed_at DESC LIMIT 1`,
+				profileID, src,
+			).Scan(&prevUnix)
+			if prevErr == nil {
+				elapsedSec := now.UTC().Unix() - prevUnix
+				if elapsedSec < minSec {
+					s.alarm("run pacing rejected by history (source=%s collection=%s character=%s elapsed=%ds min=%ds)",
+						src, ev.CollectionID, ev.CharacterID, elapsedSec, minSec)
+					return false, profile.ErrRateLimited
+				}
+			} else if !errors.Is(prevErr, sql.ErrNoRows) {
+				return false, prevErr
+			}
+		}
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -1293,16 +1423,19 @@ func (s *Store) insertRunTx(ctx context.Context, tx *sql.Tx, profileID []byte, e
 		ev.ScoreVersion, rosterVer, ev.LostHands, ev.LostStages,
 		score, src, completedAt.UTC().Unix(),
 	); err != nil {
-		return err
+		return false, err
 	}
 
 	if s.testHookAfterRunInsert != nil {
 		if err := s.testHookAfterRunInsert(); err != nil {
-			return err
+			return false, err
 		}
 	}
 
-	return ensureVictoryImagesTx(ctx, tx, profileID, ev.CollectionID, ev.CharacterID, completedAt.UTC().Unix())
+	if err := ensureVictoryImagesTx(ctx, tx, profileID, ev.CollectionID, ev.CharacterID, completedAt.UTC().Unix()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func ensureVictoryImagesTx(ctx context.Context, tx *sql.Tx, profileID []byte, collectionID, characterID string, earnedUnix int64) error {

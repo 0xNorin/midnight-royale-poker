@@ -98,6 +98,8 @@ func (m *Model) activateSetting(id string) {
 }
 
 func (m *Model) settings(c *Canvas, t Theme) {
+	wp := collectionWallpaper(m.SelectedCollection)
+	c.drawBayerWallpaper(2, m.H-2, wp)
 	items := m.settingsItems()
 	w := min(88, m.W-6)
 	h := min(m.H-5, 6+len(items)*3+3)

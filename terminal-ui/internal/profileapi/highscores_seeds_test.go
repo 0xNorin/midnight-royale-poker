@@ -12,20 +12,71 @@ import (
 	"testing"
 	"time"
 
+	"midnight-royale/internal/profile"
 	profilesqlite "midnight-royale/internal/profile/sqlite"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/ui"
 )
 
-// addTestPlayer creates a profile via HTTP and records runs for collectionID.
-// When numOpponents < roster length, the player has an incomplete collection.
+// addTestPlayer creates a profile and records runs for collectionID.
+// When source == profile.SourceSSH, runs are recorded directly via SQLite SSH
+// sessions (server-authoritative, eligible for public Hall of Fame).
+// When source == profile.SourceDesktop, runs are synced via HTTP /api/profile/sync
+// (eligible for personal bests/gallery, NEVER eligible for public Hall of Fame).
 // targetTotal must be a non-negative multiple of 250 within [0, 120000].
-func addTestPlayer(t *testing.T, client *http.Client, baseURL, ip, nickname string, public bool, collectionID string, numOpponents, targetTotal int) string {
+func addTestPlayer(t *testing.T, st *profilesqlite.Store, clock *time.Time, client *http.Client, baseURL, ip, nickname string, public bool, collectionID string, numOpponents, targetTotal int, source string) string {
 	t.Helper()
 	roster := ui.ProfileCatalog().Roster(collectionID)
 	if numOpponents > len(roster) {
 		t.Fatalf("numOpponents %d > roster %d", numOpponents, len(roster))
 	}
+
+	if source == profile.SourceSSH {
+		ctx := context.Background()
+		sess := st.NewSession(ip)
+		defer sess.Close()
+		created, err := sess.Create(ctx, nickname)
+		if err != nil {
+			t.Fatalf("ssh create %q: %v", nickname, err)
+		}
+		if created.Snapshot.Public != public {
+			if _, err := sess.SetVisibility(ctx, public); err != nil {
+				t.Fatalf("ssh visibility %q: %v", nickname, err)
+			}
+		}
+		remaining := targetTotal
+		for i := 0; i < numOpponents; i++ {
+			want := 0
+			if remaining > 0 {
+				want = remaining
+				if want > 10000 {
+					want = 10000
+				}
+				remaining -= want
+			}
+			deduction := 10000 - want
+			lostStages := deduction / 1000
+			lostHands := (deduction % 1000) / 250
+			*clock = clock.Add(2 * time.Minute)
+			if err := sess.RecordRun(ctx, profile.RunEvent{
+				RunID:        randHexID(t),
+				CollectionID: collectionID,
+				CharacterID:  roster[i],
+				ScoreVersion: progress.RoyalScoreVersion,
+				LostHands:    lostHands,
+				LostStages:   lostStages,
+				CompletedAt:  *clock,
+				Source:       profile.SourceSSH,
+			}); err != nil {
+				t.Fatalf("ssh RecordRun %q/%s: %v", nickname, roster[i], err)
+			}
+		}
+		if remaining != 0 {
+			t.Fatalf("could not distribute targetTotal=%d across %d opponents (rem=%d)", targetTotal, numOpponents, remaining)
+		}
+		return created.SaveCode
+	}
+
 	createBody, err := json.Marshal(createRequest{
 		Nickname: nickname,
 		Public:   &public,
@@ -53,10 +104,10 @@ func addTestPlayer(t *testing.T, client *http.Client, baseURL, ip, nickname stri
 		t.Fatalf("create %q status = %d, want 201", nickname, resp.StatusCode)
 	}
 
-	// Distribute targetTotal across numOpponents runs, each in [0, 10000] in steps of 250.
+	// Distribute targetTotal across numOpponents runs spaced 2 minutes apart (realistic offline batch).
 	remaining := targetTotal
 	var runs []runPayload
-	now := time.Now().UTC().Unix()
+	baseTime := clock.Add(-time.Duration(numOpponents+1) * 2 * time.Minute)
 	for i := 0; i < numOpponents; i++ {
 		want := 0
 		if remaining > 0 {
@@ -76,7 +127,7 @@ func addTestPlayer(t *testing.T, client *http.Client, baseURL, ip, nickname stri
 			ScoreVersion:    progress.RoyalScoreVersion,
 			LostHands:       lostHands,
 			LostStages:      lostStages,
-			CompletedAtUnix: now,
+			CompletedAtUnix: baseTime.Add(time.Duration(i) * 2 * time.Minute).Unix(),
 		})
 	}
 	if remaining != 0 {
@@ -127,11 +178,13 @@ func fetchHighScores(t *testing.T, client *http.Client, baseURL string) highScor
 func TestHighScoresAPIAndSQLiteUnchangedByArcadeSeeds(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	now := time.Unix(1750000000, 0).UTC()
 	st, err := profilesqlite.Open(ctx, profilesqlite.Config{
 		Path:            dbPath,
 		DeletionLogPath: dbPath + ".deletions.log",
 		Catalog:         ui.ProfileCatalog(),
 		AllowCreate:     true,
+		Now:             func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -171,28 +224,30 @@ func TestHighScoresAPIAndSQLiteUnchangedByArcadeSeeds(t *testing.T) {
 		t.Fatalf("empty DB counts = (%d, %d, err=%v), want (0, 0, nil)", pCount, rCount, err)
 	}
 
-	// 2. Private completed player (12/12) + public incomplete player (11/12) MUST NOT appear in API.
-	addTestPlayer(t, client, api.BaseURL(), "10.0.1.1", "PRIV_PRO", false, progress.GrandRivieraHotel, 12, 95000)
-	addTestPlayer(t, client, api.BaseURL(), "10.0.1.2", "ALMOST11", true, progress.GrandRivieraHotel, 11, 88000)
+	// 2. Private SSH player (12/12), public incomplete SSH player (11/12), and public completed
+	//    Desktop player (12/12, 120,000) MUST NOT appear on /api/highscores (SSH Verified only).
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.1.1", "PRIV_PRO", false, progress.GrandRivieraHotel, 12, 95000, profile.SourceSSH)
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.1.2", "ALMOST11", true, progress.GrandRivieraHotel, 11, 88000, profile.SourceSSH)
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.1.3", "DESK_PRO", true, progress.GrandRivieraHotel, 12, 120000, profile.SourceDesktop)
 
-	hsPrivateOnly := fetchHighScores(t, client, api.BaseURL())
-	if len(hsPrivateOnly.Collections[0].Entries) != 0 {
-		t.Fatalf("private/incomplete players leaked to API: %+v", hsPrivateOnly.Collections[0].Entries)
+	hsExcludedOnly := fetchHighScores(t, client, api.BaseURL())
+	if len(hsExcludedOnly.Collections[0].Entries) != 0 {
+		t.Fatalf("private/incomplete/desktop players leaked to API: %+v", hsExcludedOnly.Collections[0].Entries)
 	}
 
-	// 3. Add 25 public completed players (including 0-point run, real "ACE" at 10,000, and ties).
-	addTestPlayer(t, client, api.BaseURL(), "10.0.2.1", "ZERO_PT", true, progress.GrandRivieraHotel, 12, 0)
-	addTestPlayer(t, client, api.BaseURL(), "10.0.2.2", "ACE", true, progress.GrandRivieraHotel, 12, 10000)
-	addTestPlayer(t, client, api.BaseURL(), "10.0.2.3", "TIE_ONE", true, progress.GrandRivieraHotel, 12, 10000)
+	// 3. Add 25 public completed SSH players (including 0-point run, real "ACE" at 10,000, and ties).
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.2.1", "ZERO_PT", true, progress.GrandRivieraHotel, 12, 0, profile.SourceSSH)
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.2.2", "ACE", true, progress.GrandRivieraHotel, 12, 10000, profile.SourceSSH)
+	addTestPlayer(t, st, &now, client, api.BaseURL(), "10.0.2.3", "TIE_ONE", true, progress.GrandRivieraHotel, 12, 10000, profile.SourceSSH)
 	for i := 4; i <= 25; i++ {
 		nick := fmt.Sprintf("REAL_%02d", i)
-		addTestPlayer(t, client, api.BaseURL(), fmt.Sprintf("10.0.2.%d", i), nick, true, progress.GrandRivieraHotel, 12, 7000+(i%5)*250)
+		addTestPlayer(t, st, &now, client, api.BaseURL(), fmt.Sprintf("10.0.2.%d", i), nick, true, progress.GrandRivieraHotel, 12, 7000+(i%5)*250, profile.SourceSSH)
 	}
 
 	hs25 := fetchHighScores(t, client, api.BaseURL())
 	grEntries := hs25.Collections[0].Entries
 	if len(grEntries) != 25 {
-		t.Fatalf("grand-riviera entries = %d, want 25 real rows only", len(grEntries))
+		t.Fatalf("grand-riviera entries = %d, want 25 real SSH rows only", len(grEntries))
 	}
 	if grEntries[0].Nickname != "ACE" || grEntries[0].Rank != 1 || grEntries[0].Total != 10000 {
 		t.Fatalf("entry[0] = %+v, want ACE rank 1 total 10000", grEntries[0])
@@ -212,16 +267,16 @@ func TestHighScoresAPIAndSQLiteUnchangedByArcadeSeeds(t *testing.T) {
 		t.Fatalf("other collections unexpectedly populated: az=%d sl=%d", len(hs25.Collections[1].Entries), len(hs25.Collections[2].Entries))
 	}
 
-	// SQLite row counts match exact real players only (27 profiles = 2 non-qualifying + 25 qualifying, 26*12+11 = 323 runs).
+	// SQLite row counts match exact real players only (28 profiles = 3 non-qualifying + 25 qualifying, 27*12+11 = 335 runs).
 	pCount, _, rCount, err = st.CountRows(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pCount != 27 || rCount != 323 {
-		t.Fatalf("SQLite counts = (profiles=%d, runs=%d), want (27, 323)", pCount, rCount)
+	if pCount != 28 || rCount != 335 {
+		t.Fatalf("SQLite counts = (profiles=%d, runs=%d), want (28, 335)", pCount, rCount)
 	}
 
-	// HTML page preserves join instruction and never introduces BOT/DEMO/PLACEHOLDER labels.
+	// HTML page preserves join instruction, advertises SSH Verified only, and never introduces BOT/DEMO/PLACEHOLDER labels.
 	pageResp, err := client.Get(api.BaseURL() + "/highscores")
 	if err != nil {
 		t.Fatal(err)
@@ -235,8 +290,8 @@ func TestHighScoresAPIAndSQLiteUnchangedByArcadeSeeds(t *testing.T) {
 			t.Fatalf("highscores.html must not contain %q label", forbidden)
 		}
 	}
-	if !strings.Contains(html, `id="join-note"`) || !strings.Contains(html, "<b>Profile</b>") || !strings.Contains(html, "/save-codes/") {
-		t.Fatalf("highscores.html missing persistent join instruction")
+	if !strings.Contains(html, `id="join-note"`) || !strings.Contains(html, "SSH Verified only") || !strings.Contains(html, "<b>Profile</b>") || !strings.Contains(html, "/save-codes/") {
+		t.Fatalf("highscores.html missing persistent SSH Verified join instruction")
 	}
 }
 

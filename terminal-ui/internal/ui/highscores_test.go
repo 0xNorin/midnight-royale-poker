@@ -137,6 +137,9 @@ func TestHighScoresHTTPFetcherTopTenAndSanitization(t *testing.T) {
 	if !strings.Contains(plain, "HIGH SCORES") && !strings.Contains(plain, "H I G H   S C O R E S") {
 		t.Fatalf("missing high scores title:\n%s", plain)
 	}
+	if !strings.Contains(plain, "SSH Verified only") {
+		t.Fatalf("missing SSH Verified only notice in high scores modal:\n%s", plain)
+	}
 	if !strings.Contains(plain, "PLR10") || strings.Contains(plain, "PLR11") {
 		t.Fatalf("modal should display #10 and cap before #11")
 	}

@@ -101,7 +101,7 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 
 	// Amy wins 8,750 (5 lost hands), then 7,500 (10 lost hands), then 8,750 (5 lost hands).
 	for i, lostHands := range []int{5, 10, 5} {
-		now = now.Add(time.Minute)
+		now = now.Add(2 * time.Minute)
 		if err := sess.RecordRun(ctx, profile.RunEvent{
 			RunID:        randRunID(t),
 			CollectionID: "grand-riviera-hotel",
@@ -116,8 +116,9 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 		}
 	}
 
-	// Chloe wins with 0 (40 lost hands -> floored to 0).
-	now = now.Add(time.Minute)
+	// Chloe wins with 0 (40 lost hands -> floored to 0) on Desktop: saved to personal bests
+	// and gallery, but does not count toward SSH Verified Hall of Fame until beaten via SSH.
+	now = now.Add(2 * time.Minute)
 	if err := sess.RecordRun(ctx, profile.RunEvent{
 		RunID:        randRunID(t),
 		CollectionID: "grand-riviera-hotel",
@@ -126,13 +127,13 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 		LostHands:    40,
 		LostStages:   0,
 		CompletedAt:  now,
-		Source:       profile.SourceDesktop, // verify desktop source also accepted
+		Source:       profile.SourceDesktop, // verify desktop source also accepted for personal progress
 	}); err != nil {
 		t.Fatalf("chloe zero run: %v", err)
 	}
 
 	// Partial Azure Palms image (no completion, no score).
-	now = now.Add(time.Minute)
+	now = now.Add(2 * time.Minute)
 	if err := sess.RecordImage(ctx, profile.ImageEvent{
 		CollectionID: "azure-palms-resort",
 		CharacterID:  "amber",
@@ -154,7 +155,7 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 	// 10 more bests of 9,000 (4 lost hands each) -> complete at 98,750.
 	others := []string{"ruby", "jenny", "sophie", "vanessa", "candy", "roxanne", "tiffany", "scarlett", "victoria", "electra"}
 	for _, cid := range others {
-		now = now.Add(time.Minute)
+		now = now.Add(2 * time.Minute)
 		if err := sess.RecordRun(ctx, profile.RunEvent{
 			RunID:        randRunID(t),
 			CollectionID: "grand-riviera-hotel",
@@ -173,7 +174,7 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 	}
 
 	// Replay Amy for 9,500 (2 lost hands) -> raises collection total to 99,500.
-	now = now.Add(time.Minute)
+	now = now.Add(2 * time.Minute)
 	if err := sess.RecordRun(ctx, profile.RunEvent{
 		RunID:        randRunID(t),
 		CollectionID: "grand-riviera-hotel",
@@ -259,9 +260,31 @@ func TestWorkedAcceptanceExamplePersistenceAndCohortRanking(t *testing.T) {
 		t.Fatalf("page2 len=%d hasMore=%v err=%v", len(page2.Runs), page2.HasMore, err)
 	}
 
+	// Because Chloe was recorded as SourceDesktop, NOVA_7 has 11/12 SSH runs and
+	// must NOT appear on the SSH Verified Hall of Fame until Chloe is beaten over SSH.
+	rv, _ := st2.RosterVersion("grand-riviera-hotel")
+	beforeSSH, err := st2.QueryCohortRanking(ctx, "grand-riviera-hotel", rv, progress.RoyalScoreVersion, false)
+	if err != nil || len(beforeSSH) != 0 {
+		t.Fatalf("desktop-only Chloe qualified for SSH Verified cohort ranking: %+v err=%v", beforeSSH, err)
+	}
+
+	// Complete Chloe over SSH with 0 points -> now all 12/12 are SSH Verified (99,500).
+	now = now.Add(2 * time.Minute)
+	if err := sess2.RecordRun(ctx, profile.RunEvent{
+		RunID:        randRunID(t),
+		CollectionID: "grand-riviera-hotel",
+		CharacterID:  "chloe",
+		ScoreVersion: progress.RoyalScoreVersion,
+		LostHands:    40,
+		LostStages:   0,
+		CompletedAt:  now,
+		Source:       profile.SourceSSH,
+	}); err != nil {
+		t.Fatalf("chloe ssh run: %v", err)
+	}
+
 	// Verify leaderboard query reproduces 99,500 when Public (default with nickname),
 	// and excludes the profile after explicitly switching to Private.
-	rv, _ := st2.RosterVersion("grand-riviera-hotel")
 	pubRank, err := st2.QueryCohortRanking(ctx, "grand-riviera-hotel", rv, progress.RoyalScoreVersion, false)
 	if err != nil || len(pubRank) != 1 || pubRank[0].Rank != 1 || pubRank[0].Nickname != "NOVA_7" || pubRank[0].Total != 99500 {
 		t.Fatalf("public cohort ranking = %+v err=%v", pubRank, err)
@@ -321,12 +344,14 @@ func TestGuestIsolationMergeCancelAndNoOverwriteBest(t *testing.T) {
 	// New guest wins Amy with weaker score (8,000) and Chloe with 9,000, then restores.
 	g2 := st.NewSession("10.0.0.3")
 	defer g2.Close()
+	now = now.Add(2 * time.Minute)
 	if err := g2.RecordRun(ctx, profile.RunEvent{
 		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "amy",
 		ScoreVersion: progress.RoyalScoreVersion, LostHands: 8, CompletedAt: now, // 8,000
 	}); err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(2 * time.Minute)
 	if err := g2.RecordRun(ctx, profile.RunEvent{
 		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
 		ScoreVersion: progress.RoyalScoreVersion, LostHands: 4, CompletedAt: now, // 9,000
@@ -703,6 +728,7 @@ func TestActiveReservationSkippedByExpiryPurgeAndCohortTies(t *testing.T) {
 	// Complete Grand Riviera for all 3: P1 and P2 tie at 120,000; P3 gets 119,750.
 	gr := testCatalog().Roster("grand-riviera-hotel")
 	for _, cid := range gr {
+		now = now.Add(2 * time.Minute)
 		if err := s1.RecordRun(ctx, profile.RunEvent{RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: cid, ScoreVersion: 1, LostHands: 0, CompletedAt: now}); err != nil {
 			t.Fatal(err)
 		}
@@ -781,5 +807,191 @@ func TestConcurrentRecordAndCloseIsRaceClean(t *testing.T) {
 	defer s2.Close()
 	if _, err := s2.PrepareRestore(ctx, res.SaveCode); err != nil {
 		t.Fatalf("restore after concurrent Close failed (leaked reservation?): %v", err)
+	}
+}
+
+func TestQueryPublicLeaderboardsSSHVerifiedOnly(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	now := time.Unix(1750000000, 0).UTC()
+	st := openTestStore(t, dbPath, &now)
+	defer st.Close()
+
+	gr := testCatalog().Roster("grand-riviera-hotel")
+
+	// 1. Desktop-only public player with perfect 120,000 -> MUST NOT appear on leaderboard.
+	desk := st.NewSession("10.0.0.1")
+	if _, err := desk.Create(ctx, "DESK_120"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cid := range gr {
+		now = now.Add(2 * time.Minute)
+		if err := desk.RecordRun(ctx, profile.RunEvent{
+			RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: cid,
+			ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceDesktop,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Personal progress & gallery still save cleanly for desktop runs.
+	if sum := profile.Summarize(desk.Snapshot().Data, testCatalog()); !sum.Collections[0].Complete || sum.Collections[0].Score != 120000 {
+		t.Fatalf("desktop personal progress missing: %+v", sum.Collections[0])
+	}
+	_ = desk.Close()
+
+	// 2. Mixed player: 11 SSH + 1 Desktop -> MUST NOT qualify for SSH Verified leaderboard.
+	mixed := st.NewSession("10.0.0.2")
+	if _, err := mixed.Create(ctx, "MIXED_11"); err != nil {
+		t.Fatal(err)
+	}
+	for i, cid := range gr {
+		now = now.Add(2 * time.Minute)
+		src := profile.SourceSSH
+		if i == len(gr)-1 {
+			src = profile.SourceDesktop
+		}
+		if err := mixed.RecordRun(ctx, profile.RunEvent{
+			RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: cid,
+			ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: src,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = mixed.Close()
+
+	// 3. SSH-verified player: 12 SSH runs at 9,000 each (108,000) + a higher Desktop run
+	//    on Amy (10,000) -> MUST rank at 108,000 (Desktop run must NOT inflate Hall of Fame!).
+	sshOnly := st.NewSession("10.0.0.3")
+	if _, err := sshOnly.Create(ctx, "SSH_PRO"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cid := range gr {
+		now = now.Add(2 * time.Minute)
+		if err := sshOnly.RecordRun(ctx, profile.RunEvent{
+			RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: cid,
+			ScoreVersion: progress.RoyalScoreVersion, LostHands: 4, CompletedAt: now, Source: profile.SourceSSH,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(2 * time.Minute)
+	if err := sshOnly.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "amy",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceDesktop,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = sshOnly.Close()
+
+	cols, err := st.QueryPublicLeaderboards(ctx, progress.RoyalScoreVersion, 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) == 0 || len(cols[0].Entries) != 1 {
+		t.Fatalf("expected exactly 1 SSH-verified entry, got %+v", cols)
+	}
+	if cols[0].Entries[0].Nickname != "SSH_PRO" || cols[0].Entries[0].Total != 108000 {
+		t.Fatalf("unexpected leaderboard entry: %+v, want SSH_PRO at 108000", cols[0].Entries[0])
+	}
+}
+
+func TestRunPacing90SecondGuardSSHBatchAndIdempotency(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	now := time.Unix(1750000000, 0).UTC()
+	st := openTestStore(t, dbPath, &now)
+
+	s := st.NewSession("10.0.0.1")
+	created, err := s.Create(ctx, "PACED")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First SSH run commits cleanly.
+	run1 := profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "amy",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 1, CompletedAt: now, Source: profile.SourceSSH,
+	}
+	if err := s.RecordRun(ctx, run1); err != nil {
+		t.Fatalf("run1: %v", err)
+	}
+
+	// 2. Idempotent duplicate retry of exact same run_id 1s later MUST succeed.
+	now = now.Add(time.Second)
+	if err := s.RecordRun(ctx, run1); err != nil {
+		t.Fatalf("idempotent duplicate retry should never be rate-limited: %v", err)
+	}
+
+	// 3. Distinct new run at +89s total MUST be rejected with ErrRateLimited + alarm.
+	alarmsBefore := st.Metrics().IntegrityAlarms
+	now = now.Add(88 * time.Second) // total 89s after run1
+	if err := s.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); !errors.Is(err, profile.ErrRateLimited) {
+		t.Fatalf("run at 89s err = %v, want ErrRateLimited", err)
+	}
+	if st.Metrics().IntegrityAlarms <= alarmsBefore {
+		t.Fatal("expected sanitized integrity alarm counter increment on pacing reject")
+	}
+
+	// 4. Disconnect + reconnect + DB restart at 89s still cannot bypass pacing!
+	_ = s.Close()
+	_ = st.Close()
+
+	st2, err := Open(ctx, Config{
+		Path:        dbPath,
+		Catalog:     testCatalog(),
+		AllowCreate: false,
+		Now:         func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+
+	s2 := st2.NewSession("10.0.0.2")
+	defer s2.Close()
+	if _, err := s2.PrepareRestore(ctx, created.SaveCode); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); !errors.Is(err, profile.ErrRateLimited) {
+		t.Fatalf("run after restart at 89s err = %v, want ErrRateLimited", err)
+	}
+
+	// 5. At exactly +90s, new run succeeds cleanly!
+	now = now.Add(time.Second)
+	if err := s2.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); err != nil {
+		t.Fatalf("run at 90s failed: %v", err)
+	}
+
+	// 6. Guest SSH session also enforces 90s spacing between consecutive SSH runs.
+	g := st2.NewSession("10.0.0.3")
+	defer g.Close()
+	if err := g.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "amy",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Second)
+	if err := g.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); !errors.Is(err, profile.ErrRateLimited) {
+		t.Fatalf("guest ssh 2nd run at 30s err = %v, want ErrRateLimited", err)
+	}
+	now = now.Add(60 * time.Second)
+	if err := g.RecordRun(ctx, profile.RunEvent{
+		RunID: randRunID(t), CollectionID: "grand-riviera-hotel", CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAt: now, Source: profile.SourceSSH,
+	}); err != nil {
+		t.Fatalf("guest ssh 2nd run at 90s failed: %v", err)
 	}
 }

@@ -81,6 +81,7 @@ func TestSSHProfileLoad(t *testing.T) {
 					MaxFailedPerIPPerMin:      10_000,
 					MaxCreatesPerIPPerHour:    10_000,
 					MaxGlobalCreatesPerHour:   100_000,
+					MinRunInterval:            -1,
 				},
 			})
 			if err != nil {
@@ -353,6 +354,7 @@ func TestProfileStorageDensityAndBackupRehearsal(t *testing.T) {
 		LimiterConfig: profile.LimiterConfig{
 			MaxCreatesPerIPPerHour:  10_000,
 			MaxGlobalCreatesPerHour: 100_000,
+			MinRunInterval:          -1,
 		},
 	})
 	if err != nil {

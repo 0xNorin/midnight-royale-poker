@@ -18,6 +18,7 @@ import (
 	"charm.land/ssh"
 	"charm.land/wish/v2/bubbletea"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	gossh "golang.org/x/crypto/ssh"
 
 	"midnight-royale/assets"
@@ -593,9 +594,32 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 
 	_, _ = menu.Update(tea.WindowSizeMsg{Width: 104, Height: 40})
 	bx, by, _, _ := menuBoxGeometry(104, 40)
+	mustHit := func(id string) menuHit {
+		t.Helper()
+		ht, ok := menu.findHit(menu.computeMenuHits(), id)
+		if !ok {
+			t.Fatalf("missing menu hit %q in view %v", id, menu.view)
+		}
+		return ht
+	}
 
-	// Mouse click on "3. About & controls" (row by+7+2*2) -> opens About with Browser audio only; click returns to lobby.
-	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 11, Button: tea.MouseLeft})
+	// Verify lobby renders big 2-row hero buttons for Play & Audio and Bayer wallpaper behind modal.
+	playHit := mustHit("lobby:0")
+	audioHit := mustHit("lobby:1")
+	if playHit.h != 2 || audioHit.h != 2 {
+		t.Fatalf("expected 2-row hero buttons in lobby, got play=%+v audio=%+v", playHit, audioHit)
+	}
+	lobbyView := menu.View().Content
+	if !strings.ContainsAny(lobbyView, "▀▄") {
+		t.Fatalf("expected Bayer wallpaper pattern behind SSH lobby modal")
+	}
+	if got := strings.Count(ansi.Strip(lobbyView), "▸ "); got != 1 {
+		t.Fatalf("expected exactly 1 focused button marker in lobby, got %d", got)
+	}
+
+	// Mouse click on "3. About & controls" -> opens About with Browser audio only; click returns to lobby.
+	aboutHit := mustHit("lobby:2")
+	_, _ = menu.Update(tea.MouseClickMsg{X: aboutHit.x + 2, Y: aboutHit.y, Button: tea.MouseLeft})
 	if menu.view != viewAbout {
 		t.Fatalf("mouse click About -> view=%v want viewAbout", menu.view)
 	}
@@ -611,36 +635,61 @@ func TestSSHLobbyKeyboardMouseAndAutoEnableAudioOnPair(t *testing.T) {
 		t.Fatalf("mouse click in About -> view=%v want viewLobby", menu.view)
 	}
 
-	// Mouse click on "2. Optional local audio" -> viewAudio shows Browser (#pair=) and Copy link button only.
-	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 9, Button: tea.MouseLeft})
+	// Mouse click on "2. Optional local audio" -> viewAudio shows big Ctrl+Click Open Browser (OSC 8), L: Copy link, and big Start button.
+	audioHit = mustHit("lobby:1")
+	_, _ = menu.Update(tea.MouseClickMsg{X: audioHit.x + 4, Y: audioHit.y, Button: tea.MouseLeft})
 	if menu.view != viewAudio {
 		t.Fatalf("mouse click Audio -> view=%v want viewAudio", menu.view)
 	}
 	audioView := menu.View().Content
-	for _, want := range []string{"Browser audio", "#pair=ABCD-EFGH", "Copy link"} {
+	if got := strings.Count(ansi.Strip(audioView), "▸ "); got != 1 {
+		t.Fatalf("expected exactly 1 focused button marker in viewAudio, got %d", got)
+	}
+	for _, want := range []string{"Browser audio", "Pair code: ABCD-EFGH", "#pair=ABCD-EFGH", openBrowserButtonLabel, copyLinkButtonLabel, startAudioButtonLabel} {
 		if !strings.Contains(audioView, want) {
 			t.Fatalf("viewAudio missing %q", want)
 		}
+	}
+	wantLink := "http://127.0.0.1:22223/#pair=ABCD-EFGH"
+	wantOSC8 := ansi.SetHyperlink(wantLink) + openBrowserButtonLabel + ansi.ResetHyperlink()
+	if !strings.Contains(audioView, wantOSC8) {
+		t.Fatalf("viewAudio missing OSC 8 hyperlink on %q", openBrowserButtonLabel)
+	}
+	directFrame, release := menu.RenderDirect()
+	if release != nil {
+		release()
+	}
+	if !strings.Contains(directFrame.FallbackANSI, wantOSC8) {
+		t.Fatalf("RenderDirect viewAudio missing OSC 8 hyperlink on %q", openBrowserButtonLabel)
 	}
 	for _, forbidden := range []string{"Terminal helper", "mraudio", "Copy cmd"} {
 		if strings.Contains(audioView, forbidden) {
 			t.Fatalf("viewAudio should not contain removed helper text %q", forbidden)
 		}
 	}
-	// Keyboard shortcut 'l' copies browser link via OSC 52; mouse click on [ Copy link (L) ] also copies browser link.
+	// Keyboard shortcut 'l' copies browser link via OSC 52; mouse click on L: Copy link and Ctrl+Click Open Browser also copy.
 	_, keyCopyCmd := menu.Update(tea.KeyPressMsg(tea.Key{Code: 'l', Text: "l"}))
 	if keyCopyCmd == nil || !strings.Contains(menu.copyNotice, "Copied browser link") {
 		t.Fatalf("key 'l' copy link failed: cmd=%v notice=%q", keyCopyCmd != nil, menu.copyNotice)
 	}
 	menu.copyNotice = ""
-	_, _, boxW, _ := menuBoxGeometry(104, 40)
-	btnX := copyButtonX(bx, boxW)
-	_, cmdCopyLink := menu.Update(tea.MouseClickMsg{X: btnX + 2, Y: by + 8, Button: tea.MouseLeft})
+	copyHit := mustHit("audio:copy")
+	_, cmdCopyLink := menu.Update(tea.MouseClickMsg{X: copyHit.x + 2, Y: copyHit.y, Button: tea.MouseLeft})
 	if cmdCopyLink == nil || !strings.Contains(menu.copyNotice, "Copied browser link") {
 		t.Fatalf("mouse click Copy link failed: cmd=%v notice=%q", cmdCopyLink != nil, menu.copyNotice)
 	}
-	// Mouse click on "Back to menu" button in viewAudio (row by+14+2*2 = by+18).
-	_, _ = menu.Update(tea.MouseClickMsg{X: bx + 8, Y: by + 18, Button: tea.MouseLeft})
+	menu.copyNotice = ""
+	openHit := mustHit("audio:open")
+	if openHit.h != 2 {
+		t.Fatalf("expected 2-row Open Browser hero button, got %+v", openHit)
+	}
+	_, cmdOpenClick := menu.Update(tea.MouseClickMsg{X: openHit.x + 4, Y: openHit.y, Button: tea.MouseLeft})
+	if cmdOpenClick == nil || !strings.Contains(menu.copyNotice, "Ctrl+Click") {
+		t.Fatalf("plain click Open Browser failed: cmd=%v notice=%q", cmdOpenClick != nil, menu.copyNotice)
+	}
+	// Mouse click on "Back to menu" button in viewAudio.
+	backHit := mustHit("audio:back")
+	_, _ = menu.Update(tea.MouseClickMsg{X: backHit.x + 2, Y: backHit.y, Button: tea.MouseLeft})
 	if menu.view != viewLobby {
 		t.Fatalf("mouse click Back in Audio -> view=%v want viewLobby", menu.view)
 	}

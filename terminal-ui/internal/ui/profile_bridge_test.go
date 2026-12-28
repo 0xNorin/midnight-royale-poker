@@ -242,3 +242,34 @@ func TestSettledFoldedVictoryEmitsBeforeContinue(t *testing.T) {
 	}
 	_ = slices.Contains([]int{2}, 2)
 }
+
+func TestRateLimitedMilestoneDoesNotBlockOrCrash(t *testing.T) {
+	prof := newFakeProfileSession(true)
+	prof.failNext = profile.ErrRateLimited
+	m := New(Config{
+		Screen:               "game",
+		Character:            "amy",
+		DisableSave:          true,
+		Hosted:               true,
+		AdultContentAccepted: true,
+		Profile:              prof,
+	}, fixture().Assets)
+
+	m.persistOnlineMilestone(SettledMilestone{
+		Kind:         MilestoneVictory,
+		RunID:        "11223344556677889900aabbccddeeff",
+		CollectionID: progress.GrandRivieraHotel,
+		CharacterID:  "amy",
+		ScoreVersion: progress.RoyalScoreVersion,
+		Image:        progress.FinalArtworkImage,
+		LostHands:    0,
+		Score:        10000,
+		CompletedAt:  time.Unix(1750000000, 0).UTC(),
+	})
+	if m.HasPendingMilestoneSave() {
+		t.Fatal("rate-limited run should not queue a blocking retry prompt")
+	}
+	if m.saveStatus != "Run rate limited" {
+		t.Fatalf("saveStatus = %q, want %q", m.saveStatus, "Run rate limited")
+	}
+}

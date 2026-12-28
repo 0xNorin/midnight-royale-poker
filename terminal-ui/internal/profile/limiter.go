@@ -5,15 +5,26 @@ import (
 	"time"
 )
 
-// LimiterConfig configures in-memory throttling for profile creation and Save
-// Code verification. Limits expire automatically; no IP identity is persisted.
+// DefaultMinRunInterval is the minimum allowed spacing between newly recorded
+// completed runs for the same profile. A genuine 5-stage match takes several
+// minutes, so bursts inside 90s are rejected without affecting idempotent
+// retries of an already-committed run_id.
+const DefaultMinRunInterval = 90 * time.Second
+
+// LimiterConfig configures in-memory throttling for profile creation, Save
+// Code verification, and run-submission pacing. Limits expire automatically;
+// no IP identity is persisted.
 type LimiterConfig struct {
 	MaxFailedPerSessionPerMin int
 	MaxFailedPerIPPerMin      int
 	MaxCreatesPerIPPerHour    int
 	MaxGlobalCreatesPerHour   int
 	MaxTrackedKeys            int
-	Now                       func() time.Time
+	// MinRunInterval enforces minimum spacing between new runs per profile.
+	// Zero defaults to DefaultMinRunInterval (90s); negative disables pacing
+	// (for synthetic burst/load tests).
+	MinRunInterval time.Duration
+	Now            func() time.Time
 }
 
 // DefaultLimiterConfig returns the starting throttling limits proposed in the
@@ -25,12 +36,13 @@ func DefaultLimiterConfig() LimiterConfig {
 		MaxCreatesPerIPPerHour:    5,
 		MaxGlobalCreatesPerHour:   200,
 		MaxTrackedKeys:            10_000,
+		MinRunInterval:            DefaultMinRunInterval,
 		Now:                       time.Now,
 	}
 }
 
 // Limiter provides bounded, expiring sliding-window rate limits for Save Code
-// verification failures and profile creation.
+// verification failures, profile creation, and run-submission pacing.
 type Limiter struct {
 	mu           sync.Mutex
 	cfg          LimiterConfig
@@ -38,6 +50,7 @@ type Limiter struct {
 	failIP       map[string][]time.Time
 	createIP     map[string][]time.Time
 	createGlobal []time.Time
+	lastRun      map[string]time.Time
 }
 
 // NewLimiter builds a bounded in-memory Limiter.
@@ -58,6 +71,11 @@ func NewLimiter(cfg LimiterConfig) *Limiter {
 	if cfg.MaxTrackedKeys <= 0 {
 		cfg.MaxTrackedKeys = def.MaxTrackedKeys
 	}
+	if cfg.MinRunInterval == 0 {
+		cfg.MinRunInterval = def.MinRunInterval
+	} else if cfg.MinRunInterval < 0 {
+		cfg.MinRunInterval = 0
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -66,6 +84,67 @@ func NewLimiter(cfg LimiterConfig) *Limiter {
 		failSession: make(map[string][]time.Time),
 		failIP:      make(map[string][]time.Time),
 		createIP:    make(map[string][]time.Time),
+		lastRun:     make(map[string]time.Time),
+	}
+}
+
+// MinRunInterval returns the active minimum interval between new runs for one
+// profile (0 when explicitly disabled).
+func (l *Limiter) MinRunInterval() time.Duration {
+	return l.cfg.MinRunInterval
+}
+
+// AllowRun checks whether key may record a new completed run at now without
+// violating MinRunInterval. Returns the elapsed time since the previous
+// accepted run and ErrRateLimited when rejected.
+func (l *Limiter) AllowRun(key string, now time.Time) (time.Duration, error) {
+	if l.cfg.MinRunInterval <= 0 || key == "" {
+		return 0, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if prev, ok := l.lastRun[key]; ok {
+		elapsed := now.Sub(prev)
+		if elapsed < l.cfg.MinRunInterval {
+			return elapsed, ErrRateLimited
+		}
+	}
+	return 0, nil
+}
+
+// RecordRun marks key as having committed a new completed run at now.
+func (l *Limiter) RecordRun(key string, now time.Time) {
+	if l.cfg.MinRunInterval <= 0 || key == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.lastRun) >= l.cfg.MaxTrackedKeys {
+		cutoff := now.Add(-l.cfg.MinRunInterval)
+		for k, ts := range l.lastRun {
+			if !ts.After(cutoff) {
+				delete(l.lastRun, k)
+			}
+		}
+		for len(l.lastRun) >= l.cfg.MaxTrackedKeys {
+			var oldestKey string
+			var oldestTime time.Time
+			first := true
+			for k, ts := range l.lastRun {
+				if first || ts.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = ts
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(l.lastRun, oldestKey)
+		}
+	}
+	if prev, ok := l.lastRun[key]; !ok || now.After(prev) {
+		l.lastRun[key] = now
 	}
 }
 

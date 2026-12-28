@@ -576,8 +576,12 @@ func (m *Model) highScoresModal(c *Canvas, t Theme) {
 		displayEntries = HighScoresDisplayEntries(board, m.hs.data.ScoreVersion)
 	}
 
-	// Row y+4: Top divider.
+	// Row y+4: Top divider with SSH Verified only badge.
 	c.putRepeat(x+3, y+4, hz, inner, t.Muted, t.Panel, false)
+	verifiedTag := " SSH Verified only "
+	if cell.PlainWidth(verifiedTag) <= inner-4 {
+		c.putStyled(x+(w-cell.PlainWidth(verifiedTag))/2, y+4, verifiedTag, t.Good, t.Panel, true)
+	}
 
 	// Rows y+5 .. y+15: Header + 10 leaderboard rows (or compact status).
 	tableW := min(58, inner)

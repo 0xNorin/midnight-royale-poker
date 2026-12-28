@@ -477,7 +477,7 @@ func arcadeKeycapWidth(label string, rows, minW int) int {
 // are sampled per cell so the keycap blends cleanly onto Bayer wallpaper or baize.
 func (c *Canvas) drawArcadeKeycap(x, y int, label, id string, kind arcadeKeyKind, focus bool, rows, minW int, surroundBG, shadowBG, flashFill cell.Color, focusPrefix bool, t Theme) int {
 	w := arcadeKeycapWidth(label, rows, minW)
-	active := focus || c.HoverID == id
+	active := focus || (id != "" && c.HoverID == id)
 	if c.ASCII {
 		fg, bg := t.Accent, t.Panel
 		if active {
@@ -714,7 +714,7 @@ func (c *Canvas) drawAmigaPanel(x, y, w, h int, t Theme) {
 // modal, and hit target keeps pixel-exact alignment.
 func (c *Canvas) drawAmigaButton(x, y int, label, id string, focus bool, t Theme) {
 	w := cell.PlainWidth(label) + 2
-	active := focus || c.HoverID == id
+	active := focus || (id != "" && c.HoverID == id)
 	if c.ASCII {
 		fg, bg := t.Accent, t.Panel
 		if active {
@@ -817,4 +817,71 @@ func (c *Canvas) drawAmigaBadgePill(x, y int, text string, active bool, t Theme)
 			row[1+n] = cell.Cell{Rune: '▌', FG: amigaBtnSh, BG: surround}
 		}
 	}
+}
+
+// ArcadeKeyStyle selects one of the shared 3.1.x 3D Arcade Keycap palettes so
+// the SSH lobby and main game share pixel-identical chrome with zero drift.
+type ArcadeKeyStyle uint8
+
+const (
+	ArcadeKeyGold    ArcadeKeyStyle = ArcadeKeyStyle(arcadeGold)
+	ArcadeKeyEmerald ArcadeKeyStyle = ArcadeKeyStyle(arcadeEmerald)
+	ArcadeKeySlate   ArcadeKeyStyle = ArcadeKeyStyle(arcadeSlate)
+)
+
+var sharedChromeTheme = Theme{
+	BG:     "#0D101C",
+	Panel:  "#1B1B2C",
+	Text:   "#F3EDDE",
+	Muted:  "#ABA6B7",
+	Accent: "#DDB979",
+	Good:   "#94C9AA",
+}
+
+// ArcadeKeycapWidth returns the rendered width in columns for DrawArcadeKeycap.
+func ArcadeKeycapWidth(label string, rows, minW int) int {
+	return arcadeKeycapWidth(label, rows, minW)
+}
+
+// DrawBayerWallpaper fills rows [yStart..yEnd] of a flat w*h cell grid with the
+// shared Grand Riviera midnight Bayer dithered wallpaper. No-op in ASCII mode.
+func DrawBayerWallpaper(grid []cell.Cell, w, h, yStart, yEnd int, ascii bool) {
+	if ascii || w <= 0 || h <= 0 || len(grid) < w*h {
+		return
+	}
+	c := &Canvas{W: w, H: h, Cells: grid, ASCII: ascii}
+	c.drawBayerWallpaper(yStart, yEnd, collectionWallpaper(CollectionGrandRivieraHotel))
+}
+
+// DrawAmigaBox paints the shared mahogany & antique-brass riveted modal frame
+// with drop shadow and panel interior onto a flat w*h cell grid.
+func DrawAmigaBox(grid []cell.Cell, w, h, x, y, boxW, boxH int, ascii bool) {
+	if w <= 0 || h <= 0 || len(grid) < w*h {
+		return
+	}
+	c := &Canvas{W: w, H: h, Cells: grid, ASCII: ascii}
+	c.drawAmigaBox(x, y, boxW, boxH, sharedChromeTheme)
+}
+
+// DrawArcadeKeycap paints one 1- or 2-row 3D Arcade Keycap onto a flat w*h cell
+// grid and returns its rendered width in columns.
+func DrawArcadeKeycap(grid []cell.Cell, w, h, x, y int, label string, style ArcadeKeyStyle, focused bool, rows, minW int, ascii bool) int {
+	if w <= 0 || h <= 0 || len(grid) < w*h {
+		return 0
+	}
+	c := &Canvas{W: w, H: h, Cells: grid, ASCII: ascii}
+	return c.drawArcadeKeycap(x, y, label, "", arcadeKeyKind(style), focused, rows, minW, 0, amigaShadowBG, 0, true, sharedChromeTheme)
+}
+
+// DrawAmigaButton paints one compact 1-row beveled Amiga button onto a flat w*h
+// cell grid and returns its rendered width in columns.
+func DrawAmigaButton(grid []cell.Cell, w, h, x, y int, label string, focused bool, ascii bool) int {
+	if w <= 0 || h <= 0 || len(grid) < w*h {
+		return 0
+	}
+	c := &Canvas{W: w, H: h, Cells: grid, ASCII: ascii}
+	t := sharedChromeTheme
+	t.BG = t.Panel
+	c.drawAmigaButton(x, y, label, "", focused, t)
+	return cell.PlainWidth(label) + 2
 }

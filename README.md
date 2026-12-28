@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://0xnorin.app/midnight-royale/"><img alt="Download" src="https://img.shields.io/badge/download-0xnorin.app-e0407a?style=flat-square&labelColor=0b0d16"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-3.1.1-7fd4e8?style=flat-square&labelColor=0b0d16">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.1.2-7fd4e8?style=flat-square&labelColor=0b0d16">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ee493?style=flat-square&labelColor=0b0d16"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-windows%20%7C%20macOS%20%7C%20linux-8b93b8?style=flat-square&labelColor=0b0d16">
 </p>
@@ -110,9 +110,11 @@ Midnight Royale can be played in three distinct modes:
   `source` = `desktop`/`ssh`, and `completed_at` timestamp).
 - **Manual Online High Scores (`H`):** Clearly labeled as online, performs only
   a read-only `GET /api/highscores` request, never creates a profile or enables
-  sync, and is blocked under `--offline` / `MR_OFFLINE=1`. Only profiles with
-  **High scores: Public** that completed all 12 opponents in a collection
-  appear publicly.
+  sync, and is blocked under `--offline` / `MR_OFFLINE=1`. Hall of Fame
+  rankings are **SSH Verified only** — only profiles with **High scores:
+  Public** that completed all 12 opponents over Wish SSH appear publicly
+  (desktop sync still saves your gallery and personal bests to your profile).
+  Server-side 90-second run pacing guards against rapid automated score updates.
 - **Logs & retention:** Client IP is used in server memory only for rate
   limiting (not stored in profile rows). Server code defaults to **365 days of
   inactivity** before profile expiry (`MR_PROFILE_RETENTION_DAYS`, configurable
@@ -140,14 +142,14 @@ The game needs a TrueColor terminal of at least **100 × 35** cells; 104 × 40 o
 larger is recommended. A smaller window shows a resize hint instead of the table.
 Press `F1` (or `?`) at any time for the full control and rules reference.
 
-> **Version note:** **3.1.1** expands the Deluxe Paint / Amiga UI across
-> Check-in, Collection, Character Selection, and two-row Arcade Keycaps on the
-> poker table, embeds all 15 seamless scene ambience loops directly in the
-> desktop binary with low-latency Windows/Linux audio, declutters the High
-> Scores modal, and introduces the unified 16-character Profile ID with direct
-> `ssh <profile-id>@play.0xnorin.app` login. If you download a different
-> version from GitHub Releases, replace `3.1.1` in the commands below with that
-> version number.
+> **Version note:** **3.1.2** restricts the public Hall of Fame to **SSH
+> Verified only** runs (`runs.source = 'ssh'`), adds 90-second server-side run
+> pacing against rapid automated score updates, adds the Bayer wallpaper
+> backdrop to Settings, and refreshes the SSH lobby and Browser audio screens
+> with the mahogany/brass Amiga frame, Bayer wallpaper, larger emerald/gold
+> Arcade Keycaps, and a clickable OSC 8 **Ctrl+Click Open Browser** button. If
+> you download a different version from GitHub Releases, replace `3.1.2` in the
+> commands below with that version number.
 
 ### Option 1 — Play over SSH (no download)
 
@@ -182,7 +184,7 @@ Download the desktop ZIP for your operating system and CPU architecture — plus
 the `SHA256SUMS` file — from
 **[GitHub Releases (latest)](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.1`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.2`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64 / Intel / AMD) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -201,7 +203,7 @@ the `SHA256SUMS` file — from
   server archive.
 
 Place the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-SHA-256 checksum **before** unpacking, then extract and start. Replace `3.1.1`
+SHA-256 checksum **before** unpacking, then extract and start. Replace `3.1.2`
 with the version you downloaded if you choose a different release.
 
 #### Linux (x86_64 or ARM64)
@@ -209,7 +211,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.1.1"
+  VER="3.1.2"
   TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -228,7 +230,7 @@ with the version you downloaded if you choose a different release.
 ```sh
 (
   set -eu
-  VER="3.1.1"
+  VER="3.1.2"
   TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
   PKG="midnight-royale-${VER}-${TARGET}"
   ZIP="${PKG}.zip"
@@ -250,7 +252,7 @@ for the verified binary after checking `SHA256SUMS`.)*
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $ver = '3.1.1'
+    $ver = '3.1.2'
     $pkg = "midnight-royale-$ver-windows-amd64"
     $zip = "$pkg.zip"
     if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

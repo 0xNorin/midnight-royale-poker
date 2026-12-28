@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"midnight-royale/internal/profile"
 	profilesqlite "midnight-royale/internal/profile/sqlite"
 	"midnight-royale/internal/progress"
 	"midnight-royale/internal/ui"
@@ -29,11 +30,13 @@ func randHexID(t *testing.T) string {
 func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	now := time.Unix(1750000000, 0).UTC()
 	st, err := profilesqlite.Open(ctx, profilesqlite.Config{
 		Path:            dbPath,
 		DeletionLogPath: dbPath + ".deletions.log",
 		Catalog:         ui.ProfileCatalog(),
 		AllowCreate:     true,
+		Now:             func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +59,7 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 	createBody, _ := json.Marshal(createRequest{
 		Nickname: "retro_64",
 		Images: []imagePayload{
-			{CollectionID: progress.GrandRivieraHotel, CharacterID: "amy", Image: 2, EarnedAtUnix: time.Now().Unix()},
+			{CollectionID: progress.GrandRivieraHotel, CharacterID: "amy", Image: 2, EarnedAtUnix: now.Unix()},
 		},
 	})
 	resp, err := client.Post(api.BaseURL()+"/api/profile/create", "application/json", bytes.NewReader(createBody))
@@ -78,18 +81,21 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 		t.Fatalf("unexpected create response: %+v", created)
 	}
 
-	// 2. Complete all 12 Grand Riviera opponents via /api/profile/sync (source forced to desktop).
+	// 2. Complete all 12 Grand Riviera opponents via HTTP /api/profile/sync (source forced to desktop,
+	//    spaced 2 minutes apart as an offline batch). Personal gallery & bests sync cleanly,
+	//    while /api/highscores remains empty because Hall of Fame is SSH Verified only.
 	grRoster := ui.ProfileCatalog().Roster(progress.GrandRivieraHotel)
 	var batchRuns []runPayload
+	baseOffline := now.Add(-30 * time.Minute)
 	for i, cid := range grRoster {
 		batchRuns = append(batchRuns, runPayload{
 			RunID:           randHexID(t),
 			CollectionID:    progress.GrandRivieraHotel,
 			CharacterID:     cid,
 			ScoreVersion:    progress.RoyalScoreVersion,
-			LostHands:       i % 4, // scores 10000, 9750, 9500, 9250 x3 = 115,500
+			LostHands:       0, // perfect 120,000 on desktop — must NOT leak to SSH Hall of Fame!
 			LostStages:      0,
-			CompletedAtUnix: time.Now().Unix(),
+			CompletedAtUnix: baseOffline.Add(time.Duration(i) * 2 * time.Minute).Unix(),
 		})
 	}
 	syncBody, _ := json.Marshal(syncRequest{Runs: batchRuns})
@@ -100,10 +106,45 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var synced snapshotResponse
+	if err := json.NewDecoder(syncResp.Body).Decode(&synced); err != nil {
+		syncResp.Body.Close()
+		t.Fatal(err)
+	}
 	syncResp.Body.Close()
 	if syncResp.StatusCode != http.StatusOK {
 		t.Fatalf("sync status = %d, want 200", syncResp.StatusCode)
 	}
+	if sum := profile.Summarize(synced.Snapshot.Data, ui.ProfileCatalog()); !sum.Collections[0].Complete || sum.Collections[0].Score != 120000 {
+		t.Fatalf("desktop sync did not preserve personal progress: %+v", sum.Collections[0])
+	}
+	// Verify desktop-only runs NEVER appear on /api/highscores even while Public.
+	hsDeskOnly := fetchHighScores(t, client, api.BaseURL())
+	if len(hsDeskOnly.Collections[0].Entries) != 0 {
+		t.Fatalf("desktop runs leaked onto SSH Verified /api/highscores: %+v", hsDeskOnly.Collections[0].Entries)
+	}
+
+	// 2b. Record 12 SSH-verified runs for the same profile (scores 10000, 9750, 9500, 9250 x3 = 115,500).
+	sshRunSess := st.NewSession("10.0.0.8")
+	if _, err := sshRunSess.PrepareRestore(ctx, created.SaveCode); err != nil {
+		t.Fatal(err)
+	}
+	for i, cid := range grRoster {
+		now = now.Add(2 * time.Minute)
+		if err := sshRunSess.RecordRun(ctx, profile.RunEvent{
+			RunID:        randHexID(t),
+			CollectionID: progress.GrandRivieraHotel,
+			CharacterID:  cid,
+			ScoreVersion: progress.RoyalScoreVersion,
+			LostHands:    i % 4,
+			LostStages:   0,
+			CompletedAt:  now,
+			Source:       profile.SourceSSH,
+		}); err != nil {
+			t.Fatalf("ssh RecordRun(%s): %v", cid, err)
+		}
+	}
+	_ = sshRunSess.Close()
 
 	// 3. Switch visibility to Private via PATCH /api/profile/visibility and verify
 	//    it does NOT leak to /api/highscores while private.
@@ -256,5 +297,106 @@ func TestProfileAPIAndPublicHighScoresLifecycle(t *testing.T) {
 	hsResp3.Body.Close()
 	if len(hs3.Collections[0].Entries) != 0 {
 		t.Fatalf("deleted profile remained on /api/highscores: %+v", hs3.Collections[0].Entries)
+	}
+}
+
+func TestProfileAPIRunPacingReturns429(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "profiles.sqlite")
+	now := time.Unix(1750000000, 0).UTC()
+	st, err := profilesqlite.Open(ctx, profilesqlite.Config{
+		Path:            dbPath,
+		DeletionLogPath: dbPath + ".deletions.log",
+		Catalog:         ui.ProfileCatalog(),
+		AllowCreate:     true,
+		Now:             func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	api, err := Start(st, Options{
+		Listen:     "127.0.0.1:0",
+		CORSOrigin: "https://0xnorin.app",
+		CacheTTL:   time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Shutdown(ctx)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	createBody, _ := json.Marshal(createRequest{Nickname: "PACE_API"})
+	resp, err := client.Post(api.BaseURL()+"/api/profile/create", "application/json", bytes.NewReader(createBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created createResponse
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+
+	postRun := func(p runPayload) int {
+		t.Helper()
+		b, _ := json.Marshal(p)
+		req, _ := http.NewRequest(http.MethodPost, api.BaseURL()+"/api/profile/run", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+created.SaveCode)
+		req.Header.Set("Content-Type", "application/json")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+
+	// 1. First run succeeds.
+	r1 := runPayload{
+		RunID: randHexID(t), CollectionID: progress.GrandRivieraHotel, CharacterID: "amy",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 1, CompletedAtUnix: now.Unix(),
+	}
+	if code := postRun(r1); code != http.StatusOK {
+		t.Fatalf("first /api/profile/run status = %d, want 200", code)
+	}
+
+	// 2. Idempotent duplicate retry 5s later still succeeds.
+	now = now.Add(5 * time.Second)
+	if code := postRun(r1); code != http.StatusOK {
+		t.Fatalf("duplicate /api/profile/run status = %d, want 200", code)
+	}
+
+	// 3. New run at 89s returns 429 Too Many Requests.
+	now = now.Add(84 * time.Second)
+	r2 := runPayload{
+		RunID: randHexID(t), CollectionID: progress.GrandRivieraHotel, CharacterID: "chloe",
+		ScoreVersion: progress.RoyalScoreVersion, LostHands: 0, CompletedAtUnix: now.Unix(),
+	}
+	if code := postRun(r2); code != http.StatusTooManyRequests {
+		t.Fatalf("second /api/profile/run at 89s status = %d, want 429", code)
+	}
+
+	// 4. At 90s it succeeds cleanly.
+	now = now.Add(time.Second)
+	r2.CompletedAtUnix = now.Unix()
+	if code := postRun(r2); code != http.StatusOK {
+		t.Fatalf("second /api/profile/run at 90s status = %d, want 200", code)
+	}
+
+	// 5. Crammed offline batch sync (2 runs 10s apart) returns 429.
+	now = now.Add(3 * time.Minute)
+	crammedBody, _ := json.Marshal(syncRequest{Runs: []runPayload{
+		{RunID: randHexID(t), CollectionID: progress.GrandRivieraHotel, CharacterID: "ruby", ScoreVersion: progress.RoyalScoreVersion, CompletedAtUnix: now.Add(-20 * time.Second).Unix()},
+		{RunID: randHexID(t), CollectionID: progress.GrandRivieraHotel, CharacterID: "jenny", ScoreVersion: progress.RoyalScoreVersion, CompletedAtUnix: now.Add(-10 * time.Second).Unix()},
+	}})
+	reqCram, _ := http.NewRequest(http.MethodPost, api.BaseURL()+"/api/profile/sync", bytes.NewReader(crammedBody))
+	reqCram.Header.Set("Authorization", "Bearer "+created.SaveCode)
+	reqCram.Header.Set("Content-Type", "application/json")
+	cramResp, err := client.Do(reqCram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cramResp.Body.Close()
+	if cramResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("crammed /api/profile/sync status = %d, want 429", cramResp.StatusCode)
 	}
 }

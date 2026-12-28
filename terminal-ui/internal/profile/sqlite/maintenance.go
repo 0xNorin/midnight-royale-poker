@@ -387,8 +387,8 @@ type CollectionLeaderboard struct {
 	Entries       []CohortRankingEntry `json:"entries"`
 }
 
-// QueryPublicLeaderboards returns the current public cohort high scores for
-// every collection in Catalog, capped to topN entries per collection.
+// QueryPublicLeaderboards returns the current public SSH-verified cohort high
+// scores for every collection in Catalog, capped to topN entries per collection.
 func (s *Store) QueryPublicLeaderboards(ctx context.Context, scoreVersion, topN int) ([]CollectionLeaderboard, error) {
 	if topN <= 0 {
 		topN = 25
@@ -427,8 +427,9 @@ func (s *Store) QueryPublicLeaderboards(ctx context.Context, scoreVersion, topN 
 	return out, nil
 }
 
-// QueryCohortRanking evaluates the exact future leaderboard query for one
+// QueryCohortRanking evaluates the Hall of Fame leaderboard query for one
 // collection, roster version, and score version:
+//   - restricts to server-authoritative Wish SSH runs (r.source = 'ssh')
 //   - intersects runs with roster_members
 //   - takes MAX(score) per (profile_id, character_id)
 //   - requires a nonempty roster and a result for every distinct member (0 counts)
@@ -453,7 +454,7 @@ func (s *Store) QueryCohortRanking(ctx context.Context, collectionID string, ros
 				SELECT r.profile_id, r.character_id, MAX(r.score) AS best_score
 				FROM runs r
 				INNER JOIN roster rm ON rm.character_id = r.character_id
-				WHERE r.collection_id = ? AND r.roster_version = ? AND r.score_version = ?
+				WHERE r.collection_id = ? AND r.roster_version = ? AND r.score_version = ? AND r.source = ?
 				GROUP BY r.profile_id, r.character_id
 			),
 			totals AS (
@@ -468,7 +469,7 @@ func (s *Store) QueryCohortRanking(ctx context.Context, collectionID string, ros
 			WHERE %s
 			ORDER BY t.total_score DESC, COALESCE(p.nickname, '') ASC`, visFilter)
 
-		rows, err := s.db.QueryContext(wctx, query, collectionID, rosterVersion, collectionID, rosterVersion, scoreVersion)
+		rows, err := s.db.QueryContext(wctx, query, collectionID, rosterVersion, collectionID, rosterVersion, scoreVersion, profile.SourceSSH)
 		if err != nil {
 			return err
 		}

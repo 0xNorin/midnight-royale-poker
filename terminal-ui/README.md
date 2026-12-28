@@ -1,4 +1,4 @@
-# Midnight Royale 3.1.1
+# Midnight Royale 3.1.2
 
 A heads-up five-card draw poker game for the terminal. Free, open source under
 the MIT license, offline-first by default with optional Profile ID sync across
@@ -67,8 +67,11 @@ the game and the complete roster is playable locally with no account required.
   (`MR_PROFILE_RETENTION_DAYS`, configurable by the server operator).
 - **Manual Online High Scores (`H`):** Clearly marked online, performs only a
   read-only `GET /api/highscores` fetch, and never creates a profile or enables
-  sync. Only profiles with **High scores: Public** that completed all 12
-  opponents in a collection appear.
+  sync. Hall of Fame rankings are **SSH Verified only** — only profiles with
+  **High scores: Public** that completed all 12 opponents over Wish SSH appear
+  on the public leaderboard (desktop sync still saves your gallery and personal
+  bests to your profile). Server-side 90-second run pacing prevents rapid
+  automated score submissions.
 - **Never uploaded:** Local display/audio preferences, `adult-content.json`,
   `logs/app.log`, pre-existing local-only `save.json` history or unapproved
   legacy queues, active hands/cards/chips/bets, plaintext Profile IDs in server
@@ -87,14 +90,14 @@ recommended.
 
 ## Install and run
 
-> **Version note:** **3.1.1** expands the Deluxe Paint / Amiga UI across
-> Check-in, Collection, Character Selection, and two-row Arcade Keycaps on the
-> poker table, embeds all 15 seamless scene ambience loops directly in the
-> desktop binary with low-latency Windows/Linux audio, declutters the High
-> Scores modal, and introduces the unified 16-character Profile ID with direct
-> `ssh <profile-id>@play.0xnorin.app` login. If you download a different
-> version from GitHub Releases, replace `3.1.1` in the commands below with that
-> version number.
+> **Version note:** **3.1.2** restricts the public Hall of Fame to **SSH
+> Verified only** runs (`runs.source = 'ssh'`), adds 90-second server-side run
+> pacing to guard against rapid automated score updates, adds the Bayer
+> wallpaper backdrop to the Settings screen, and refreshes the SSH lobby and
+> Browser audio screen with the mahogany/brass Amiga frame, Bayer wallpaper,
+> larger two-row colored keycap buttons, and a clickable OSC 8 **Ctrl+Click Open
+> Browser** button. If you download a different version from GitHub Releases,
+> replace `3.1.2` in the commands below with that version number.
 
 ### Play over SSH (no download)
 
@@ -127,7 +130,7 @@ byte size, and unpack the versioned folder automatically:
 Download the matching desktop ZIP and `SHA256SUMS` from
 **[https://github.com/0xNorin/midnight-royale-poker/releases/latest](https://github.com/0xNorin/midnight-royale-poker/releases/latest)**:
 
-| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.1`) |
+| Operating system & CPU | Desktop archive (`<version>` = release version, e.g. `3.1.2`) |
 |---|---|
 | Windows 10/11 (64-bit, x86_64) | `midnight-royale-<version>-windows-amd64.zip` |
 | Linux (64-bit x86_64) | `midnight-royale-<version>-linux-amd64.zip` |
@@ -144,14 +147,14 @@ Download the matching desktop ZIP and `SHA256SUMS` from
   own Wish SSH server (`mrssh` + verified `sound-pack` + `SSH.md`).
 
 Keep the downloaded ZIP and `SHA256SUMS` in the same folder, verify the
-checksum **before** unpacking, and replace `3.1.1` with the version you
+checksum **before** unpacking, and replace `3.1.2` with the version you
 downloaded if you choose a different release.
 
 - **Linux (x86_64 or ARM64):**
   ```sh
   (
     set -eu
-    VER="3.1.1"
+    VER="3.1.2"
     TARGET="linux-amd64"   # use "linux-arm64" on 64-bit ARM / aarch64
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -168,7 +171,7 @@ downloaded if you choose a different release.
   ```sh
   (
     set -eu
-    VER="3.1.1"
+    VER="3.1.2"
     TARGET="darwin-arm64"  # use "darwin-amd64" on Intel Mac
     PKG="midnight-royale-${VER}-${TARGET}"
     ZIP="${PKG}.zip"
@@ -187,7 +190,7 @@ downloaded if you choose a different release.
   ```powershell
   & {
       $ErrorActionPreference = 'Stop'
-      $ver = '3.1.1'
+      $ver = '3.1.2'
       $pkg = "midnight-royale-$ver-windows-amd64"
       $zip = "$pkg.zip"
       if (Test-Path -LiteralPath ".\$pkg") { throw "Choose a clean folder" }

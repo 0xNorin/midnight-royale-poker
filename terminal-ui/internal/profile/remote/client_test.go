@@ -45,6 +45,7 @@ func startTestProfileAPI(t *testing.T) (*profilesqlite.Store, *profileapi.Server
 		DeletionLogPath: dbPath + ".deletions.log",
 		Catalog:         ui.ProfileCatalog(),
 		AllowCreate:     true,
+		LimiterConfig:   profile.LimiterConfig{MinRunInterval: -1},
 	})
 	if err != nil {
 		t.Fatal(err)

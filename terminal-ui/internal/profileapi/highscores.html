@@ -378,6 +378,7 @@ kbd { font: inherit; font-size: .73rem; font-weight: normal; border: 1px solid #
 }
 .join-note strong { color: var(--accent) }
 .join-note a { white-space: nowrap }
+.ssh-verified { font-style: normal; color: var(--green); font-weight: 600 }
 .controls { min-height: 51px; border-top: 1px solid var(--line); padding: 6px 3%; color: var(--muted); font-size: .8rem; gap: 16px }
 #max { margin-right: auto }
 #max span { color: var(--accent); font-weight: bold }
@@ -616,8 +617,8 @@ footer a { color: var(--muted) }
 <div class="ticker" aria-hidden="true">
   <div class="track"><div>
     <b>♦</b> Midnight Royale <b>♠</b> <span>ssh play.0xnorin.app</span> <b>♥</b> High Scores
-    <b>♣</b> <em>Grand Riviera Hotel</em> <b>♦</b> <span>Azure Palms Resort</span>
-    <b>♠</b> Starlight Lodge <b>♥</b> Clear every opponent <b>♣</b> <em>Claim the crown</em>
+    <b>♣</b> <em>SSH Verified only</em> <b>♦</b> <em>Grand Riviera Hotel</em> <b>♠</b> <span>Azure Palms Resort</span>
+    <b>♥</b> Starlight Lodge <b>♣</b> Clear every opponent <b>♦</b> <em>Claim the crown</em>
   </div></div>
 </div>
 
@@ -629,7 +630,7 @@ footer a { color: var(--muted) }
       <div id="scores" aria-live="polite"><div class="empty">Loading high scores…</div></div>
     </div>
     <p class="join-note" id="join-note" hidden>
-      <span>Beat all <strong></strong> opponents with a nickname set under <b>Profile</b> (<code>P</code>).</span>
+      <span><em class="ssh-verified">SSH Verified only</em> · Beat all <strong></strong> opponents over SSH with a nickname set under <b>Profile</b> (<code>P</code>).</span>
       <a href="https://0xnorin.app/docs/midnight-royale/start-here/save-codes/">How to join the Hall of Fame →</a>
     </p>
     <div class="controls">
@@ -697,7 +698,7 @@ footer a { color: var(--muted) }
       </g>
     </svg>
     <h2>Be the first champion</h2>
-    <p>Beat all <strong></strong> opponents with a nickname set under <b>Profile</b> (<code>P</code>).</p>
+    <p><em class="ssh-verified">SSH Verified only</em> · Beat all <strong></strong> opponents over SSH with a nickname set under <b>Profile</b> (<code>P</code>).</p>
     <a href="https://0xnorin.app/docs/midnight-royale/start-here/save-codes/">How to join the Hall of Fame →</a>
   </div>
 </template>

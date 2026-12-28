@@ -57,6 +57,14 @@ func (j *GuestJournal) AddImage(ev ImageEvent) error {
 	return nil
 }
 
+// HasRun reports whether runID is already present in this guest journal.
+func (j *GuestJournal) HasRun(runID string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	_, ok := j.runIDs[runID]
+	return ok
+}
+
 // AddRun appends an eligible completed run (including weaker replays and ties)
 // deduplicated by RunID. Returns ErrGuestCapReached instead of silently
 // truncating when full.

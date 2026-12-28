@@ -136,6 +136,12 @@ func (m *Model) persistOnlineMilestone(ms SettledMilestone) {
 			m.saveStatus = "Guest reward limit reached · Save progress with P"
 			return
 		}
+		if errors.Is(err, profile.ErrRateLimited) {
+			m.pendingMilestone = nil
+			m.pendingMilestoneErr = err
+			m.saveStatus = "Run rate limited"
+			return
+		}
 		cp := ms
 		m.pendingMilestone = &cp
 		m.pendingMilestoneErr = err
